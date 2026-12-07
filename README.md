@@ -135,3 +135,8 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Movies and episodes now request playback on a short press; series folders still open their episode list. Long press opens metadata, watch/start-over and favorite controls. Poster cards contain one focusable button, with no nested Details or favorite buttons.
 - Replaces the cyan background and spheres with neutral silver/gray surfaces and muted blue accents.
 - DOM regression checks cover direct movie/episode play, retained resume progress, one-button cards and long-press details. Provider playback still depends on a working subscription/source; no live subscription or physical-TV playback was tested.
+
+## Version 1.15.0 — approved Sakan icon
+
+- Adds the approved silver/blue S and white play logo to Android launcher/adaptive icons, TV banner and in-app branding.
+- Keeps application ID and production signing certificate for upgrading installed accounts without reinstalling.
