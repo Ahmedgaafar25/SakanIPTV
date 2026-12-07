@@ -129,3 +129,9 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Search remains an icon; the section overflow menu offers refresh and organization. Back controls return to Home without adding navigation tabs inside the content. Arabic mirrors the layout.
 - Last-account startup, provider validation, per-section collections and device choice are retained.
 - Validation: DOM behavior tests, Chromium layout checks for TV/mobile and Arabic, Android release build and JVM tests. No physical-TV or live-subscription testing was performed for this release.
+
+## Version 1.14.0 — single-stop poster navigation and direct playback
+
+- Movies and episodes now request playback on a short press; series folders still open their episode list. Long press opens metadata, watch/start-over and favorite controls. Poster cards contain one focusable button, with no nested Details or favorite buttons.
+- Replaces the cyan background and spheres with neutral silver/gray surfaces and muted blue accents.
+- DOM regression checks cover direct movie/episode play, retained resume progress, one-button cards and long-press details. Provider playback still depends on a working subscription/source; no live subscription or physical-TV playback was tested.
