@@ -269,7 +269,8 @@ const dictionary={
   "الاشتراك غير نشط أو موقوف لدى المزود.": "The subscription is inactive or suspended by the provider.",
   "البوابة لم تؤكد صلاحية الحساب. راجع رابط البوابة وعنوان MAC.": "The portal did not confirm the account. Check the portal URL and MAC address.",
   "البوابة رفضت الحساب. راجع عنوان MAC وتفعيل الاشتراك.": "The portal rejected the account. Check the MAC address and subscription activation.",
-  "رابط السيرفر غير صحيح. راجع الهوست والمنفذ.": "The server URL is invalid. Check the host and port."
+  "رابط السيرفر غير صحيح. راجع الهوست والمنفذ.": "The server URL is invalid. Check the host and port.",
+  "خيارات العرض": "Display options"
 };
 const entries=Object.entries(dictionary).sort((a,b)=>b[0].length-a[0].length);
 const reverse=Object.entries(dictionary).sort((a,b)=>b[1].length-a[1].length);

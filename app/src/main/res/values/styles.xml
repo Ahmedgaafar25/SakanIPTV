@@ -1,11 +1,11 @@
 <resources>
- <style name="SakanTheme" parent="android:style/Theme.Material.NoActionBar">
-  <item name="android:colorAccent">#FFDF00</item>
-  <item name="android:colorControlHighlight">#33FFDF00</item>
-  <item name="android:windowBackground">#080808</item>
-  <item name="android:statusBarColor">#080808</item>
-  <item name="android:navigationBarColor">#080808</item>
-  <item name="android:windowLightStatusBar">false</item>
-  <item name="android:windowLightNavigationBar">false</item>
+ <style name="SakanTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:colorAccent">#078FA5</item>
+  <item name="android:colorControlHighlight">#3329BDD0</item>
+  <item name="android:windowBackground">#B9D8E2</item>
+  <item name="android:statusBarColor">#B9D8E2</item>
+  <item name="android:navigationBarColor">#B9D8E2</item>
+  <item name="android:windowLightStatusBar">true</item>
+  <item name="android:windowLightNavigationBar">true</item>
  </style>
 </resources>

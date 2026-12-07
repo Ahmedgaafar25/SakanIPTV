@@ -120,3 +120,12 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Startup waits for persisted native state before displaying setup. With a saved device mode and accounts, it signs in once to the last successfully selected account without flashing the account picker. Connection failure presents the actual error plus Retry/Edit/Another account. Only successful native login updates the selected account and persists newly entered account data.
 - Xtream login rejects missing account/auth data, wrong credentials, inactive subscriptions and wrong endpoint/HTTP responses with separate error categories. MAC login rejects missing/empty/unauthorized profiles even after a handshake token. Errors do not echo credentials. Invalid local URL syntax is marked before submitting; native login errors mark the relevant fields while retaining entered values.
 - Validation adds mocked-HTTP JVM tests for login rejection/acceptance and DOM tests for last-account startup, a single automatic attempt, failure recovery, input error markers and compact search. Chromium visual checks cover these states and the category menus on TV and mobile landscape. Actual subscriptions and physical Android startup remain device checks.
+
+## Version 1.13.0 — reference-style inner layouts and lighter colors
+
+- Uses a light teal/blue CSS background, frosted dashboard cards and petrol category panels.
+- Live TV keeps vertical categories, compact channel rows and preview visible in three columns. The preview expands on second activation.
+- Movies and series use a full-height category sidebar and five frameless poster columns in landscape, with visible remote focus and retained watch progress. Artwork failures keep a readable title.
+- Search remains an icon; the section overflow menu offers refresh and organization. Back controls return to Home without adding navigation tabs inside the content. Arabic mirrors the layout.
+- Last-account startup, provider validation, per-section collections and device choice are retained.
+- Validation: DOM behavior tests, Chromium layout checks for TV/mobile and Arabic, Android release build and JVM tests. No physical-TV or live-subscription testing was performed for this release.
