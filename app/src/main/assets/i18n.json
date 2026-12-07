@@ -252,5 +252,20 @@
   "نوع الجهاز": "Device mode",
   "اختر موبايل أو شاشة.": "Choose Mobile or TV.",
   "اختر موبايل أو شاشة أولًا.": "Choose Mobile or TV first.",
-  "تعذر حفظ نوع الجهاز. حاول مرة أخرى.": "Could not save device mode. Try again."
+  "تعذر حفظ نوع الجهاز. حاول مرة أخرى.": "Could not save device mode. Try again.",
+  "جارٍ الدخول إلى حسابك…": "Signing in to your account…",
+  "جارٍ فتح التطبيق…": "Opening the app…",
+  "يتم استعادة آخر حساب تم الدخول إليه بنجاح.": "Restoring your last successfully used account.",
+  "تعذر تسجيل الدخول": "Sign-in failed",
+  "راجع رابط السيرفر وبيانات الدخول.": "Check the server URL and login details.",
+  "تعديل البيانات": "Edit details",
+  "حساب آخر": "Another account",
+  "رفض السيرفر تسجيل الدخول. راجع الهوست واسم المستخدم وكلمة المرور.": "The server rejected sign-in. Check the host, username and password.",
+  "تعذر الوصول إلى خدمة Xtream على هذا الرابط. راجع الهوست والمنفذ.": "The Xtream service could not be reached at this URL. Check the host and port.",
+  "رد السيرفر لا يحتوي على بيانات دخول Xtream. راجع الهوست والمنفذ.": "The server response contains no Xtream login data. Check the host and port.",
+  "انتهى الاشتراك. يرجى التجديد لدى المزود.": "The subscription has expired. Renew it with your provider.",
+  "الاشتراك غير نشط أو موقوف لدى المزود.": "The subscription is inactive or suspended by the provider.",
+  "البوابة لم تؤكد صلاحية الحساب. راجع رابط البوابة وعنوان MAC.": "The portal did not confirm the account. Check the portal URL and MAC address.",
+  "البوابة رفضت الحساب. راجع عنوان MAC وتفعيل الاشتراك.": "The portal rejected the account. Check the MAC address and subscription activation.",
+  "رابط السيرفر غير صحيح. راجع الهوست والمنفذ.": "The server URL is invalid. Check the host and port."
 }
