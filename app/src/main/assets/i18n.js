@@ -242,7 +242,19 @@ const dictionary={
   "ابحث في المسلسلات...": "Search series...",
   "ابحث في الحلقات...": "Search episodes...",
   "الحساب المتصل": "Logged in as",
-  "اختر قناة لعرض دليل البرامج من خياراتها.": "Choose a channel and open its options for the programme guide."
+  "اختر قناة لعرض دليل البرامج من خياراتها.": "Choose a channel and open its options for the programme guide.",
+  "مرحبًا بك في Sakan IPTV": "Welcome to Sakan IPTV",
+  "اختر نوع الجهاز": "Choose your device",
+  "اختر طريقة العرض المناسبة لجهازك.": "Choose the layout that suits your device.",
+  "موبايل": "Mobile",
+  "شاشة": "TV",
+  "واجهة لمس بالعرض": "Landscape touch layout",
+  "واجهة مناسبة للريموت": "Designed for your remote",
+  "يمكنك تغيير نوع الجهاز لاحقًا من الإعدادات.": "You can change device mode later in Settings.",
+  "نوع الجهاز": "Device mode",
+  "اختر موبايل أو شاشة.": "Choose Mobile or TV.",
+  "اختر موبايل أو شاشة أولًا.": "Choose Mobile or TV first.",
+  "تعذر حفظ نوع الجهاز. حاول مرة أخرى.": "Could not save device mode. Try again."
 };
 const entries=Object.entries(dictionary).sort((a,b)=>b[0].length-a[0].length);
 const reverse=Object.entries(dictionary).sort((a,b)=>b[1].length-a[1].length);
