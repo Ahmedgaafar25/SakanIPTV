@@ -1,6 +1,6 @@
 # Sakan IPTV
 
-Android IPTV player for phones, Android TV and Google TV. Supports Xtream Codes (live, movies, series), common Stalker/Ministra MAC portals (live and movies), English/Arabic, an RTL sidebar and playback rotation.
+Android IPTV player for phones, Android TV and Google TV. Supports Xtream Codes (live, movies, series), common Stalker/Ministra MAC portals (live and movies), English/Arabic with RTL layouts and playback rotation.
 
 ## App updates
 The app checks this repository's latest **published, stable release** on every foreground opening, without blocking use, and through Settings > App updates. A release must contain a signed APK and `update.json`. It verifies the manifest SHA-256, file size, package ID, newer version code and the existing app's signing certificate before opening the Android installer. Android asks the user to confirm installation and may require allowing installation from Sakan IPTV.
@@ -101,3 +101,10 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Live TV, Movies, Series and episode lists each have an always-visible search field. Live search spans all available channels irrespective of the previously chosen category/filter. Movie and series searches similarly span their own section. Search text is retained separately while switching sections and cleared on account changes.
 - Poster grids use smaller cards, compact title/actions and viewport-scaled artwork height to target two visible rows on TV. Posters keep their full image within the smaller artwork region. Phones use three compact columns. Exact visible rows depend on display dimensions and system font scaling and require device verification.
 - Validation adds DOM coverage for focus retention through background updates, preview and playback returns, modal metadata refresh, static branding, cross-category live search and separate queries per section. These tests do not establish actual TV focus rendering; physical remote/display verification remains necessary.
+
+
+## Version 1.10.0 — HYPERX-reference interface
+- Replaces the dark rail-based presentation with the supplied reference's sky background, frosted dashboard panels, compact top navigation, time/date pills and circular account/settings actions.
+- Live TV retains the vertical category/channel browser and native preview. Movies/series use a scrollable category column and compact poster grid; history/favorites stay within each section.
+- First-run accounts and Xtream/MAC forms follow the reference's split branding/form composition, with a stacked phone layout. Details/settings use matching translucent panels. The app remains Sakan IPTV and retains its original package/signature and playback implementation.
+- Reference provenance and verification limits are documented in `docs/reference-design.md`. No reference APK, decompiled service code, hosts or credentials are distributed.

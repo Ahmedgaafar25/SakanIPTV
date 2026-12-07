@@ -3,19 +3,19 @@
 <body class="onboarding">
 <div class="app hidden">
  <aside class="sidebar" dir="ltr">
-  <div class="connection"><span id="clock">--:--</span><span id="connectionLabel">غير متصل</span></div>
+
   <nav aria-label="القائمة الرئيسية">
    <button class="nav active" data-page="home"><span data-icon="home"></span><span>الرئيسية</span></button>
    <button class="nav" data-page="live"><span data-icon="tv"></span><span>البث المباشر</span></button>
    <button class="nav" data-page="vod"><span data-icon="film"></span><span>الأفلام</span></button>
    <button class="nav" data-page="series"><span data-icon="series"></span><span>المسلسلات</span></button>
   </nav>
-  <div class="sidebar-bottom"><button class="nav" id="accountsButton"><span data-icon="user"></span><span>حساباتي</span></button><button class="nav" id="settingsButton"><span data-icon="settings"></span><span>الإعدادات</span></button><div class="version">SAKAN IPTV <span>1.9.6</span></div></div>
+  <div class="sidebar-bottom"><span class="version">SAKAN IPTV · 1.10.0</span></div>
  </aside>
  <main id="main">
   <header class="topbar">
-   <span class="brand" id="brandName">SAKAN IPTV</span>
-   <button class="welcome" id="welcomeButton" aria-label="حساباتي"><span id="profileName">حساباتي</span></button>
+   <span class="brand" id="brandName"><span class="brand-mark" aria-hidden="true">S</span><span>SAKAN<span class="brand-sub">IPTV PLAYER</span></span></span><div class="header-clock"><time id="clock" data-provider>--:--</time><time id="headerDate" data-provider></time></div><div class="connection"><span class="connection-dot" aria-hidden="true"></span><span id="connectionLabel">غير متصل</span></div>
+   <div class="header-actions"><button class="welcome header-action" id="welcomeButton" aria-label="حساباتي"><span data-icon="user"></span><span id="profileName">حساباتي</span></button><button class="header-action" id="settingsButton" aria-label="الإعدادات"><span data-icon="settings"></span></button><button class="header-action" id="accountsButton" aria-label="إدارة الحسابات"><span data-icon="refresh"></span></button></div>
   </header>
   <div id="content" class="content" tabindex="-1"></div>
  </main>
