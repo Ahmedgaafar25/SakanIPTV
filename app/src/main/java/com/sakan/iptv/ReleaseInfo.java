@@ -49,17 +49,51 @@ final class ReleaseInfo {
     return release.getJSONArray("assets");
   }
 
-  static String manifestUrl(JSONObject release, String repo) throws Exception {
-    JSONArray list = assets(release);
-    for (int i = 0; i < list.length(); i++) {
-      JSONObject a = list.getJSONObject(i);
-      if (a.optString("name").equals("update.json"))
-        return trustedAsset(a.getString("browser_download_url"), repo);
-    }
-    throw new Exception("The latest release has no update.json manifest");
+  /**
+   * Latest-release manifest served as a plain download. This deliberately avoids
+   * api.github.com: unauthenticated API checks are rate-limited per network, and
+   * when that limit is hit the automatic check used to fail silently, so a TV
+   * could sit on an old version with no update prompt at all.
+   */
+  static String latestManifestUrl(String repo) {
+    return "https://github.com/" + repository(repo) + "/releases/latest/download/update.json";
   }
 
-  static ReleaseInfo parse(JSONObject manifest, JSONObject release, String repo) throws Exception {
+  /**
+   * Builds the update from the directly fetched manifest. {@code fetchedFrom} is
+   * the github.com hop of GitHub's redirect chain, which names the concrete tag;
+   * the APK URL is derived from that same tag directory so the manifest and the
+   * APK always belong to the same release, even if a newer one is published
+   * between the check and the download.
+   */
+  static ReleaseInfo parseDirect(JSONObject manifest, String repo, String fetchedFrom)
+      throws Exception {
+    String manifestUrl = trustedAsset(fetchedFrom, repo);
+    if (!manifestUrl.endsWith("/update.json"))
+      throw new Exception("Update manifest must be the release update.json asset");
+    Manifest m = manifest(manifest);
+    String apkUrl =
+        trustedAsset(
+            manifestUrl.substring(0, manifestUrl.length() - "update.json".length()) + m.name,
+            repo);
+    return new ReleaseInfo(m.code, m.version, m.name, m.sha, apkUrl, m.size);
+  }
+
+  private static final class Manifest {
+    final int code;
+    final String version, name, sha;
+    final long size;
+
+    Manifest(int code, String version, String name, String sha, long size) {
+      this.code = code;
+      this.version = version;
+      this.name = name;
+      this.sha = sha;
+      this.size = size;
+    }
+  }
+
+  private static Manifest manifest(JSONObject manifest) throws Exception {
     if (!"com.sakan.iptv".equals(manifest.getString("packageName")))
       throw new Exception("Update package mismatch");
     int code = manifest.getInt("versionCode");
@@ -73,19 +107,34 @@ final class ReleaseInfo {
         || !sha.matches("[0-9a-fA-F]{64}")
         || size < 1
         || size > 50L * 1024 * 1024) throw new Exception("Invalid update manifest");
+    return new Manifest(code, version, name, sha.toLowerCase(java.util.Locale.ROOT), size);
+  }
+
+  static String manifestUrl(JSONObject release, String repo) throws Exception {
     JSONArray list = assets(release);
     for (int i = 0; i < list.length(); i++) {
       JSONObject a = list.getJSONObject(i);
-      if (name.equals(a.optString("name"))) {
-        long advertised = a.optLong("size", size);
-        if (advertised != size) throw new Exception("Update size mismatch");
+      if (a.optString("name").equals("update.json"))
+        return trustedAsset(a.getString("browser_download_url"), repo);
+    }
+    throw new Exception("The latest release has no update.json manifest");
+  }
+
+  static ReleaseInfo parse(JSONObject manifest, JSONObject release, String repo) throws Exception {
+    Manifest m = manifest(manifest);
+    JSONArray list = assets(release);
+    for (int i = 0; i < list.length(); i++) {
+      JSONObject a = list.getJSONObject(i);
+      if (m.name.equals(a.optString("name"))) {
+        long advertised = a.optLong("size", m.size);
+        if (advertised != m.size) throw new Exception("Update size mismatch");
         return new ReleaseInfo(
-            code,
-            version,
-            name,
-            sha.toLowerCase(java.util.Locale.ROOT),
+            m.code,
+            m.version,
+            m.name,
+            m.sha,
             trustedAsset(a.getString("browser_download_url"), repo),
-            size);
+            m.size);
       }
     }
     throw new Exception("The APK named in the manifest is missing from the release");

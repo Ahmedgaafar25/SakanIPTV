@@ -645,31 +645,11 @@ html[lang="ar"] .header-back svg {
   margin-top: 0.1rem;
   line-height: 1.15;
 }
-.channel-actions {
-  display: flex;
-  flex-direction: column;
-  width: 1.5rem;
-  flex-shrink: 0;
-}
-.channel-actions button {
-  min-width: 1.5rem;
-  min-height: 1.6rem;
-  padding: 0;
-  color: #fff;
-}
-.channel-actions .card-star {
-  display: none;
-}
-.card-menu {
-  font-size: 1.2rem;
-  line-height: 1;
-}
 .selected-channel {
   background: var(--accent) !important;
 }
 .selected-channel .open-card,
-.selected-channel .channel-description small,
-.selected-channel .card-menu {
+.selected-channel .channel-description small {
   color: #0c3b4e;
 }
 .channel:focus-within {

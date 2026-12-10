@@ -51,6 +51,37 @@ public class ReleaseInfoTest {
   }
 
   @Test
+  public void directManifestAvoidsApiAndPinsApkToSameReleaseTag() throws Exception {
+    assertEquals(
+        "https://github.com/Owner/Player/releases/latest/download/update.json",
+        ReleaseInfo.latestManifestUrl(repo));
+    ReleaseInfo i =
+        ReleaseInfo.parseDirect(
+            manifest(),
+            repo,
+            "https://github.com/Owner/Player/releases/download/v1.4/update.json");
+    assertEquals(5, i.versionCode);
+    assertEquals(
+        "https://github.com/Owner/Player/releases/download/v1.4/SakanIPTV-1.4.apk", i.url);
+  }
+
+  @Test
+  public void directManifestRejectsCrossRepositoryAndNonManifestAssets() throws Exception {
+    for (String link :
+        new String[] {
+          "https://github.com/Other/Player/releases/download/v1.4/update.json",
+          "https://github.com/Owner/Player/releases/download/v1.4/SakanIPTV-1.4.apk",
+          "https://github.com/Owner/Player/releases/latest/download/update.json"
+        }) {
+      try {
+        ReleaseInfo.parseDirect(manifest(), repo, link);
+        fail(link);
+      } catch (Exception expected) {
+      }
+    }
+  }
+
+  @Test
   public void repositoryFieldCannotContainCredentialsOrUrls() {
     for (String value :
         new String[] {

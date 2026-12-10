@@ -220,3 +220,33 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Settings remote navigation fixed: a focused dropdown no longer swallows every arrow key. Up/Down move through all settings controls in order (language, theme and font size included, modal scrolls with focus), Left/Right cycle the focused dropdown's value, and focus rings are visible in both themes.
 - Series opens reliably on the first activation: large catalogues render progressively from the first chunk instead of waiting for the full list, focus moves to the content when loading completes, and a stale catalogue request is re-issued instead of blocking the section.
 - Season picker: multi-season series show Season 1/2/… chips above the episode list (defaulting to the last-watched season), filtering episodes per season; single-season series show no picker. Episode season numbers are serialized with history/favorites, with legacy `S<n> ·` titles still understood.
+
+## Version 1.16.4 — Cleaner channel list, long-press options sheet, reliable OTA check
+
+- Channel rows no longer show a ⋮ button; the row is clean and full-width.
+  Channel options open by long-press instead: holding remote OK/Enter
+  (~600 ms), touch long-press, or mouse long-press/right-click. A short press
+  still plays, releasing after a long-press never starts playback, and
+  scrolling cancels the gesture. The catalogue header ⋮ (refresh / show-hide)
+  is a different control and remains.
+- The options menu is now a polished sheet: header with the channel logo and
+  name, icon+label rows (watch, favorite, programme guide/catch-up, open
+  category, move to top, hide, parental controls), clear focus highlight in
+  light and dark themes, and Back/outside tap returns focus to the channel.
+
+- Home: under each section's refresh pill, the last successful refresh time
+  is shown per section and account (e.g. "آخر تحديث: اليوم 22:45" / "Last
+  updated: today 22:45"; yesterday and older dates are labelled too, and
+  "لم يتم التحديث بعد / Not updated yet" before the first refresh). It is
+  persisted natively, survives restarts, and updates immediately after a
+  successful refresh.
+- The update check now downloads the latest release's `update.json` directly
+  (`releases/latest/download/update.json`) instead of calling
+  `api.github.com/repos/.../releases/latest`. Unauthenticated API checks are
+  rate-limited per network; when the limit was hit the automatic check failed
+  silently and a TV could stay on an old version with no update prompt.
+- The APK URL is derived from the concrete release tag the manifest redirect
+  lands on, so manifest and APK always belong to the same release. Package,
+  size, SHA-256 and signing-certificate verification are unchanged.
+- A failed automatic check retries once quietly after 60 seconds, covering TVs
+  whose network is not ready in the first seconds after the app opens.

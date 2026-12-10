@@ -32,6 +32,7 @@ final class AppUpdates {
   private final android.content.SharedPreferences prefs;
   private volatile boolean checking = false, verifying = false;
   private boolean closed = false;
+  private boolean autoRetried = false;
   private final BroadcastReceiver receiver =
       new BroadcastReceiver() {
         @Override
@@ -85,8 +86,23 @@ final class AppUpdates {
     ui(() -> Toast.makeText(activity, value, Toast.LENGTH_LONG).show());
   }
 
-  private JSONObject fetch(String link) throws Exception {
+  private static final class Fetched {
+    final JSONObject json;
+    /** Last github.com URL in the redirect chain, naming the concrete release tag. */
+    final String sourceUrl;
+
+    Fetched(JSONObject json, String sourceUrl) {
+      this.json = json;
+      this.sourceUrl = sourceUrl;
+    }
+  }
+
+  private Fetched fetch(String link) throws Exception {
     URL next = new URL(link);
+    // GitHub redirects latest/download/<asset> to download/<tag>/<asset> and
+    // then to a signed asset host. Remember the github.com hop: it is what
+    // pins the manifest (and the APK derived from it) to one release tag.
+    String sourceUrl = link;
     for (int redirects = 0; redirects < 6; redirects++) {
       if (!next.getProtocol().equals("https"))
         throw new IOException("An update response tried to leave HTTPS");
@@ -94,7 +110,7 @@ final class AppUpdates {
       c.setConnectTimeout(12000);
       c.setReadTimeout(15000);
       c.setInstanceFollowRedirects(false);
-      c.setRequestProperty("Accept", "application/vnd.github+json");
+      c.setRequestProperty("Accept", "application/json");
       c.setRequestProperty("User-Agent", "SakanIPTV-Updater");
       try {
         int status = c.getResponseCode();
@@ -102,6 +118,7 @@ final class AppUpdates {
           String location = c.getHeaderField("Location");
           if (location == null) throw new IOException("Invalid update redirect");
           next = new URL(next, location);
+          if ("github.com".equalsIgnoreCase(next.getHost())) sourceUrl = next.toString();
           continue;
         }
         if (status != 200) throw new IOException("GitHub HTTP " + status);
@@ -113,7 +130,7 @@ final class AppUpdates {
             out.write(b, 0, n);
             if (out.size() > 2 * 1024 * 1024) throw new IOException("Update metadata is too large");
           }
-          return new JSONObject(out.toString("UTF-8"));
+          return new Fetched(new JSONObject(out.toString("UTF-8")), sourceUrl);
         }
       } finally {
         c.disconnect();
@@ -130,6 +147,7 @@ final class AppUpdates {
   void opened() {
     if (closed) return;
     notice.opened();
+    autoRetried = false;
     check(false);
   }
 
@@ -171,13 +189,11 @@ final class AppUpdates {
     worker.submit(
         () -> {
           try {
-            JSONObject release =
-                fetch(
-                    "https://api.github.com/repos/"
-                        + ReleaseInfo.repository(repo)
-                        + "/releases/latest");
-            JSONObject manifest = fetch(ReleaseInfo.manifestUrl(release, repo));
-            ReleaseInfo update = ReleaseInfo.parse(manifest, release, repo);
+            // Direct manifest download, not the GitHub API: unauthenticated API
+            // checks are rate-limited per network and failed silently, which
+            // left TVs on old versions with no update prompt.
+            Fetched manifest = fetch(ReleaseInfo.latestManifestUrl(repo));
+            ReleaseInfo update = ReleaseInfo.parseDirect(manifest.json, repo, manifest.sourceUrl);
             main.post(
                 () -> {
                   if (closed || !repo.equals(repository())) return;
@@ -199,6 +215,16 @@ final class AppUpdates {
                               + " manifest. ",
                           "تعذر فحص التحديث. راجع المستودع العام وملف الإصدار. ")
                       + e.getMessage());
+            else if (!autoRetried && !closed) {
+              // One quiet retry: on a TV the network is often not ready yet in
+              // the first seconds after the app opens.
+              autoRetried = true;
+              main.postDelayed(
+                  () -> {
+                    if (!closed) check(false);
+                  },
+                  60000);
+            }
           } finally {
             checking = false;
           }

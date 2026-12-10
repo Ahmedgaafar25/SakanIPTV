@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.3")
+              .put("version", "1.16.4")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -434,7 +434,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.3");
+                    : "SakanIPTV/1.16.4");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -461,7 +461,8 @@ public class MainActivity extends Activity {
                         new JSONObject()
                             .put("key", p.optString("key"))
                             .put("name", p.optString("name"))
-                            .put("mode", p.optString("mode")));
+                            .put("mode", p.optString("mode"))
+                            .put("refreshTimes", refreshTimes(p.optString("key"))));
                     historyChanged();
                     favoriteChannelsChanged();
                     refreshSubscription();
@@ -796,6 +797,7 @@ public class MainActivity extends Activity {
             break;
           }
           int generation = accountGeneration;
+          String refreshAccountKey = accountKey();
           if (data.optBoolean("refresh")) {
             catalogEpoch.put(kind, catalogEpoch(kind) + 1);
             for (String cached : new ArrayList<>(cache.keySet()))
@@ -814,7 +816,11 @@ public class MainActivity extends Activity {
                   }
                   if (epoch != catalogEpoch(kind)) return;
                   sendItems("catalog", request, kind, list, categories, generation);
-                  if (data.optBoolean("refresh")) main.post(this::refreshSubscription);
+                  if (data.optBoolean("refresh")) {
+                    if (generation == accountGeneration && epoch == catalogEpoch(kind))
+                      recordRefresh(refreshAccountKey, kind);
+                    main.post(this::refreshSubscription);
+                  }
                 } catch (Exception e) {
                   if (generation == accountGeneration) error(safe(e), request);
                 }
@@ -957,7 +963,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.3");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.4");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;
@@ -1013,10 +1019,12 @@ public class MainActivity extends Activity {
       return;
     }
     List<String> labels = new ArrayList<>();
+    List<String> icons = new ArrayList<>();
     List<Runnable> actions = new ArrayList<>();
     String uid = (item.folder ? "folder:" : "item:") + item.id;
     if (!item.folder) {
       labels.add(tr("Watch now", "شاهد الآن"));
+      icons.add("▶");
       actions.add(
           () -> {
             closeOverlay();
@@ -1031,6 +1039,7 @@ public class MainActivity extends Activity {
         favorite(kind, item)
             ? tr("Remove from favorites", "إزالة من المفضلة")
             : tr("Add to favorites", "إضافة إلى المفضلة"));
+    icons.add(favorite(kind, item) ? "★" : "☆");
     actions.add(
         () -> {
           try {
@@ -1041,9 +1050,11 @@ public class MainActivity extends Activity {
         });
     if (kind.equals("live")) {
       labels.add(tr("Programme guide / Catch-up", "دليل البرامج والإعادة"));
+      icons.add("◷");
       actions.add(() -> showGuide(item, ""));
     }
     labels.add(tr("Open category", "فتح الباقة"));
+    icons.add("▦");
     actions.add(
         () -> {
           if (inPlayer) stopPlayer();
@@ -1056,8 +1067,10 @@ public class MainActivity extends Activity {
           }
         });
     labels.add(tr("Move to top", "نقل للبداية"));
+    icons.add("↑");
     actions.add(() -> editItemLayout(kind, item, false));
     labels.add(tr("Hide channel / title", "إخفاء القناة / العنوان"));
+    icons.add("⊘");
     actions.add(
         () ->
             new AlertDialog.Builder(this)
@@ -1072,16 +1085,191 @@ public class MainActivity extends Activity {
                 .setNegativeButton(tr("Cancel", "إلغاء"), null)
                 .show());
     labels.add(tr("Parental controls", "الرقابة الأبوية"));
+    icons.add("⛨");
     actions.add(() -> parental.settings(accountKey(), kind, item.category));
-    new AlertDialog.Builder(this)
-        .setTitle(item.name)
-        .setItems(
-            labels.toArray(new String[0]),
-            (d, w) -> {
-              if (generation == accountGeneration) actions.get(w).run();
-            })
-        .setNegativeButton(tr("Cancel", "إلغاء"), null)
-        .show();
+    showOptionsSheet(item, kind, labels, icons, actions, generation);
+  }
+
+  /**
+   * Polished options sheet opened by long-press (remote OK, touch or mouse): header with the
+   * item logo and name, then one icon+label row per action with a clear focus highlight in
+   * both themes. Back / outside tap dismisses and focus returns to the row underneath.
+   */
+  private void showOptionsSheet(
+      Provider.Item item,
+      String kind,
+      List<String> labels,
+      List<String> icons,
+      List<Runnable> actions,
+      int generation) {
+    boolean dark = prefs().getString("theme", "light").equals("dark");
+    int ink = dark ? Color.WHITE : Color.rgb(18, 52, 68);
+    int muted = dark ? Color.rgb(168, 188, 204) : Color.rgb(94, 116, 130);
+    int accent = dark ? Color.rgb(255, 193, 7) : Color.rgb(23, 109, 127);
+    int onAccent = dark ? Color.rgb(40, 30, 0) : Color.WHITE;
+    int rowFill = dark ? Color.argb(28, 255, 255, 255) : Color.rgb(238, 245, 248);
+
+    LinearLayout sheet = new LinearLayout(this);
+    sheet.setOrientation(LinearLayout.VERTICAL);
+    sheet.setPadding(dp(18), dp(18), dp(18), dp(14));
+    android.graphics.drawable.GradientDrawable sheetBg =
+        new android.graphics.drawable.GradientDrawable();
+    sheetBg.setColor(dark ? Color.rgb(18, 34, 46) : Color.WHITE);
+    sheetBg.setCornerRadius(dp(20));
+    sheetBg.setStroke(dp(1), dark ? Color.argb(70, 255, 255, 255) : Color.rgb(205, 226, 235));
+    sheet.setBackground(sheetBg);
+
+    LinearLayout header = new LinearLayout(this);
+    header.setOrientation(LinearLayout.HORIZONTAL);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    FrameLayout logoBox = new FrameLayout(this);
+    android.graphics.drawable.GradientDrawable logoBg =
+        new android.graphics.drawable.GradientDrawable();
+    logoBg.setColor(dark ? Color.rgb(28, 58, 74) : Color.rgb(222, 240, 246));
+    logoBg.setCornerRadius(dp(14));
+    logoBox.setBackground(logoBg);
+    TextView initial = new TextView(this);
+    initial.setText(item.name == null || item.name.isEmpty() ? "?" : item.name.substring(0, 1));
+    initial.setTextColor(accent);
+    initial.setTextSize(24);
+    initial.setTypeface(null, android.graphics.Typeface.BOLD);
+    initial.setGravity(Gravity.CENTER);
+    logoBox.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+    ImageView logo = new ImageView(this);
+    logo.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+    logo.setPadding(dp(6), dp(6), dp(6), dp(6));
+    logoBox.addView(logo, new FrameLayout.LayoutParams(-1, -1));
+    header.addView(logoBox, new LinearLayout.LayoutParams(dp(60), dp(60)));
+    LinearLayout titles = new LinearLayout(this);
+    titles.setOrientation(LinearLayout.VERTICAL);
+    titles.setPadding(dp(14), 0, dp(14), 0);
+    TextView name = new TextView(this);
+    name.setText(item.name);
+    name.setTextColor(ink);
+    name.setTextSize(19);
+    name.setTypeface(null, android.graphics.Typeface.BOLD);
+    name.setMaxLines(2);
+    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    titles.addView(name);
+    TextView subtitle = new TextView(this);
+    subtitle.setText(
+        kind.equals("live")
+            ? tr("Live channel", "قناة مباشرة")
+            : kind.equals("vod") ? tr("Movie", "فيلم") : tr("Series", "مسلسل"));
+    subtitle.setTextColor(muted);
+    subtitle.setTextSize(13);
+    titles.addView(subtitle);
+    header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+    sheet.addView(header);
+
+    View divider = new View(this);
+    divider.setBackgroundColor(dark ? Color.argb(45, 255, 255, 255) : Color.rgb(220, 234, 241));
+    LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
+    dividerParams.setMargins(0, dp(14), 0, dp(10));
+    sheet.addView(divider, dividerParams);
+
+    AlertDialog dialog = new AlertDialog.Builder(this).setView(sheet).create();
+    Button first = null;
+    for (int i = 0; i < labels.size(); i++) {
+      final int index = i;
+      Button row =
+          optionsRow(icons.get(i) + "   " + labels.get(i), ink, rowFill, accent, onAccent);
+      row.setOnClickListener(
+          v -> {
+            dialog.dismiss();
+            if (generation == accountGeneration) actions.get(index).run();
+          });
+      LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, dp(56));
+      rowParams.setMargins(0, 0, 0, dp(6));
+      sheet.addView(row, rowParams);
+      if (first == null) first = row;
+    }
+    Button cancel =
+        optionsRow(tr("Cancel", "إلغاء"), muted, Color.TRANSPARENT, accent, onAccent);
+    cancel.setGravity(Gravity.CENTER);
+    cancel.setOnClickListener(v -> dialog.dismiss());
+    sheet.addView(cancel, new LinearLayout.LayoutParams(-1, dp(50)));
+
+    dialog.setCanceledOnTouchOutside(true);
+    dialog.show();
+    if (dialog.getWindow() != null) {
+      dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+      dialog.getWindow().setDimAmount(0.55f);
+      int width =
+          Math.min(dp(460), (int) (getResources().getDisplayMetrics().widthPixels * 0.92));
+      dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+    if (first != null) first.requestFocus();
+    loadOptionsLogo(item, logo, dialog);
+  }
+
+  private Button optionsRow(String text, int ink, int fill, int accent, int onAccent) {
+    Button row = new Button(this);
+    row.setText(text);
+    row.setTextSize(16.5f);
+    row.setAllCaps(false);
+    row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    row.setPadding(dp(18), 0, dp(18), 0);
+    row.setStateListAnimator(null);
+    android.graphics.drawable.StateListDrawable background =
+        new android.graphics.drawable.StateListDrawable();
+    int[][] states = {
+      {android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}
+    };
+    int[] fills = {accent, accent, fill};
+    for (int i = 0; i < states.length; i++) {
+      android.graphics.drawable.GradientDrawable shape =
+          new android.graphics.drawable.GradientDrawable();
+      shape.setColor(fills[i]);
+      shape.setCornerRadius(dp(14));
+      if (i == 0) shape.setStroke(dp(2), onAccent);
+      background.addState(states[i], shape);
+    }
+    row.setBackground(background);
+    row.setTextColor(
+        new android.content.res.ColorStateList(
+            new int[][] {
+              {android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}
+            },
+            new int[] {onAccent, onAccent, ink}));
+    return row;
+  }
+
+  private void loadOptionsLogo(Provider.Item item, ImageView logo, AlertDialog dialog) {
+    String cover = item.cover == null ? "" : item.cover.trim();
+    if (cover.isEmpty() || api == null) return;
+    String url = api.artworkUrl(cover);
+    if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+    workers.submit(
+        () -> {
+          try {
+            HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(6000);
+            connection.setRequestProperty("User-Agent", "SakanIPTV");
+            try (InputStream in = connection.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+              byte[] buffer = new byte[8192];
+              int count;
+              while ((count = in.read(buffer)) != -1) {
+                out.write(buffer, 0, count);
+                if (out.size() > 2 * 1024 * 1024) return;
+              }
+              android.graphics.Bitmap bitmap =
+                  android.graphics.BitmapFactory.decodeByteArray(
+                      out.toByteArray(), 0, out.size());
+              if (bitmap != null)
+                main.post(
+                    () -> {
+                      if (dialog.isShowing()) logo.setImageBitmap(bitmap);
+                    });
+            } finally {
+              connection.disconnect();
+            }
+          } catch (Exception ignored) {
+            // The initial-letter placeholder stays when a logo cannot load.
+          }
+        });
   }
 
   private void editItemLayout(String kind, Provider.Item item, boolean hide) {
@@ -1235,6 +1423,32 @@ public class MainActivity extends Activity {
 
   private String accountKey() {
     return account == null ? "" : account.optString("key");
+  }
+
+  /** Last successful catalogue refresh per section, persisted per account. */
+  private JSONObject refreshTimes(String key) {
+    JSONObject times = new JSONObject();
+    try {
+      android.content.SharedPreferences prefs = getSharedPreferences("refresh_times", 0);
+      for (String kind : new String[] {"live", "vod", "series"}) {
+        long at = prefs.getLong(key + ":" + kind, 0);
+        if (at > 0) times.put(kind, at);
+      }
+    } catch (Exception ignored) {
+    }
+    return times;
+  }
+
+  private void recordRefresh(String key, String kind) {
+    if (key == null || key.isEmpty()) return;
+    getSharedPreferences("refresh_times", 0)
+        .edit()
+        .putLong(key + ":" + kind, System.currentTimeMillis())
+        .apply();
+    try {
+      emit("refreshTimes", new JSONObject().put("key", key).put("times", refreshTimes(key)));
+    } catch (Exception ignored) {
+    }
   }
 
   private android.content.SharedPreferences historyPrefs() {
@@ -1878,6 +2092,7 @@ public class MainActivity extends Activity {
 
   private void playerMenu() {
     List<String> labels = new ArrayList<>();
+    List<String> icons = new ArrayList<>();
     List<Runnable> actions = new ArrayList<>();
     if (playingKind.equals("live")) {
       labels.add(tr("Previous channel", "القناة السابقة"));
