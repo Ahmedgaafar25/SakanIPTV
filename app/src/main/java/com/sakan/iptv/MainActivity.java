@@ -1,267 +1,3816 @@
 package com.sakan.iptv;
 
 import android.app.*;
-import android.os.*;
 import android.content.*;
-import android.content.res.Configuration;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.os.*;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
-import org.json.*;
-import java.io.*;
-import java.net.*;
-import java.util.*;
-import java.util.concurrent.*;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.*;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
 
 public class MainActivity extends Activity {
- private final ExecutorService workers=Executors.newFixedThreadPool(3);
- private final Handler main=new Handler(Looper.getMainLooper());
- private final Map<String,Provider.Item> store=new ConcurrentHashMap<>();
- private final Map<String,List<Provider.Item>> cache=new ConcurrentHashMap<>();
- private JSONArray accounts=new JSONArray();private Provider api;private JSONObject account;
- private FrameLayout webHost;private boolean previewMode=false,previewEligible=false,previewRectVisible=false;private float previewX,previewY,previewW,previewH,previewViewport;
- private WebView web;private ExoPlayer player;private PlayerView playerView;private TextView playerState;
- private Provider.Item playing;private String playingKind="live";private List<String> urls=new ArrayList<>();
- private int attempt=0,playGeneration=0;private volatile int accountGeneration=0;private boolean destroyed=false,inPlayer=false,showingFailure=false,foreground=false;
- private ParentalControls parental;private LinearLayout playerHeader,playerOverlay;private FrameLayout playerStage;private TextView programmeText;private android.media.session.MediaSession mediaSession;
- private boolean playIntent=true,playerReady=false,archivePlaying=false,lastTransient=true,seekApplied=false;private Programme archivedProgramme;private long initialSeek=0;private int reconnectAttempt=0;private Runnable reconnectTask,stallTask,stableTask;
- private final Set<String> artwork=Collections.newSetFromMap(new ConcurrentHashMap<String,Boolean>());private final Map<String,Integer> catalogEpoch=new ConcurrentHashMap<>();private boolean subscriptionRefreshing=false;
- private ProgressBar streamLoading;private LinearLayout playerChrome;private boolean consumeRevealKey=false;private LinearLayout channelBar;private boolean loadingLiveChannels=false;
- private final ChannelRecall channelRecall=new ChannelRecall();
- private AppUpdates updates;private AppLanguage strings;private int previousOrientation=ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
- private final List<String> failures=new ArrayList<>();private Runnable watchdog;private String returnOrientation="";
- private android.content.SharedPreferences prefs(){return getSharedPreferences("options",0);}
- private String deviceMode(){String value=prefs().getString("deviceMode","");return value.equals("mobile")||value.equals("tv")?value:"";}
- private void applyDeviceMode(){if(!deviceMode().isEmpty()){if(inPlayer)previousOrientation=ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;else setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}}
- private String language(){return AppLanguage.language(prefs().getString("language","en"));}
- private String l(String value){return strings==null?value:strings.text(value,language());}
- @SuppressWarnings("deprecation") private void applyNativeLocale(){java.util.Locale locale=new java.util.Locale(language());java.util.Locale.setDefault(locale);Configuration config=new Configuration(getResources().getConfiguration());config.setLocale(locale);config.setLayoutDirection(locale);getResources().updateConfiguration(config,getResources().getDisplayMetrics());}
- private void rotatePlayback(){if(!inPlayer)return;boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;setRequestedOrientation(landscape?ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}
- private int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
- @Override public void onCreate(Bundle state){super.onCreate(state);applyNativeLocale();applyDeviceMode();try(java.io.InputStream in=getAssets().open("i18n.json");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){byte[] buf=new byte[4096];int count;while((count=in.read(buf))!=-1)out.write(buf,0,count);strings=new AppLanguage(out.toString("UTF-8"));}catch(Exception ignored){}getWindow().setStatusBarColor(Color.rgb(226,232,241));getWindow().setNavigationBarColor(Color.rgb(226,232,241));getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);try{accounts=new JSONArray(Vault.load(this));}catch(Exception e){Toast.makeText(this,l("تعذر قراءة الحسابات؛ أضف حسابك مرة أخرى"),1).show();}updates=new AppUpdates(this,()->foreground&&!pipActive());parental=new ParentalControls(this,()->{state();emit("libraryReset",new JSONObject());historyChanged();favoriteChannelsChanged();});createWeb();}
- @SuppressWarnings("deprecation") private void createWeb(){
-  web=new WebView(this);web.setBackgroundColor(Color.rgb(226,232,241));WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(false);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);s.setSupportMultipleWindows(false);s.setTextZoom(100);s.setMediaPlaybackRequiresUserGesture(true);
-  web.addJavascriptInterface(new Bridge(),"Sakan");web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !r.getUrl().toString().equals("https://sakan.local/index.html");}@Override public boolean shouldOverrideUrlLoading(WebView v,String url){return !url.equals("https://sakan.local/index.html");}
-   @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){UriParts uri=new UriParts(r.getUrl().toString());if(uri.local){try{String file=uri.path;if(file.isEmpty()||file.equals("/"))file="/index.html";if(file.contains(".."))return denied();String type=file.endsWith(".ttf")?"font/ttf":file.endsWith(".txt")?"text/plain":file.endsWith(".css")?"text/css":file.endsWith(".js")?"application/javascript":file.endsWith(".webp")?"image/webp":file.endsWith(".png")?"image/png":file.endsWith(".jpg")?"image/jpeg":"text/html";return new WebResourceResponse(type,"UTF-8",getAssets().open(file.substring(1)));}catch(Exception e){return denied();}}if(!r.isForMainFrame()&&"GET".equals(r.getMethod())&&artwork.contains(r.getUrl().toString()))return null;return denied();}
-   private WebResourceResponse denied(){return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}
-  });web.setWebChromeClient(new WebChromeClient());webHost=new FrameLayout(this);webHost.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(webHost);web.loadUrl("https://sakan.local/index.html");
- }
- private static final class UriParts{final boolean local;final String path;UriParts(String s){java.net.URI u=java.net.URI.create(s);local="https".equals(u.getScheme())&&"sakan.local".equals(u.getHost());path=u.getPath();}}
- private JSONObject object(String value)throws Exception{return new JSONObject(value);}
- private void emit(String type,JSONObject value){main.post(()->{if(destroyed||web==null)return;try{JSONObject event=new JSONObject().put("type",type).put("data",value);web.evaluateJavascript("window.NativeEvents&&window.NativeEvents("+JSONObject.quote(event.toString())+")",null);}catch(Exception ignored){}});}
- private JSONObject json(String key,Object value){try{return new JSONObject().put(key,value);}catch(Exception e){return new JSONObject();}}
- private String safe(Exception e){if(ConnectionDiagnostics.ssl(e)||ConnectionDiagnostics.plaintextTls(e))return l(ConnectionDiagnostics.tls(e));String m=e.getMessage();if(e instanceof SocketTimeoutException)return l("انتهت مهلة الاتصال بالسيرفر. جرّب مرة أخرى.");if(e instanceof UnknownHostException)return l("تعذر العثور على السيرفر. راجع الرابط والإنترنت.");if(m==null)return l("تعذر إكمال الاتصال");if(e instanceof org.json.JSONException)return tr("The server did not return valid JSON data.","السيرفر لم يرجع بيانات JSON صالحة.");return DiagnosticText.redact(l(m));}
- private void error(String message,String request){JSONObject j=json("message",message);try{j.put("request",request);}catch(Exception ignored){}emit("error",j);}
- private JSONObject find(String key){for(int i=0;i<accounts.length();i++){JSONObject p=accounts.optJSONObject(i);if(p!=null&&p.optString("key").equals(key))return p;}return null;}
- private void state(){try{JSONArray a=new JSONArray();for(int i=0;i<accounts.length();i++){JSONObject p=accounts.getJSONObject(i);a.put(new JSONObject().put("key",p.optString("key")).put("name",p.optString("name")).put("mode",p.optString("mode")));}emit("state",new JSONObject().put("deviceMode",deviceMode()).put("suggestedDeviceMode",television()?"tv":"mobile").put("accounts",a).put("selected",prefs().getString("selected","")).put("format",prefs().getString("format","auto")).put("agent",prefs().getString("agent","vlc")).put("updateRepository",updates.repository()).put("automaticUpdates",updates.automatic()).put("version","1.15.0").put("bufferProfile",BufferProfile.of(prefs().getString("bufferProfile","balanced")).id).put("lockedKinds",new JSONArray(parental.kinds())).put("parentalEnabled",parental.enabled()).put("parentalUnlocked",parental.unlocked()).put("openLastChannel",prefs().getBoolean("openLastChannel",false)).put("smartReconnect",prefs().getBoolean("smartReconnect",true)).put("pip",prefs().getBoolean("pip",true)).put("language",language()));}catch(Exception e){error(safe(e),"");}}
- private void persist()throws Exception{Vault.save(this,accounts.toString());}
- private String key(String kind,Provider.Item item){return kind+":"+(item.folder?"folder:":"item:")+item.id;}
- private boolean favorite(String kind,Provider.Item item){return getSharedPreferences("favorites",0).getBoolean(account.optString("key")+":"+key(kind,item),getSharedPreferences("favorites",0).getBoolean(account.optString("key")+":"+kind+":"+item.id,false));}
- private void sendItems(String event,String request,String kind,List<Provider.Item> list,LinkedHashMap<String,String> categories,int generation)throws Exception{
-  if(generation!=accountGeneration)return;CatalogLayout currentLayout=layout(kind);List<Provider.Item> allowed=new ArrayList<>();for(Provider.Item i:list)if(!blocked(kind,i)&&!hidden(currentLayout,i))allowed.add(i);list=arrange(kind,allowed);
-  JSONObject start=new JSONObject().put("request",request).put("kind",kind).put("count",list.size());JSONArray c=new JSONArray();if(categories!=null){CatalogLayout layout=layout(kind);if(categories.containsKey("*"))c.put(new JSONObject().put("id","*").put("name",categories.get("*")));for(String id:layout.ordered(true,categories.keySet()))if(!id.equals("*")&&!layout.hidden(true,id))c.put(new JSONObject().put("id",id).put("name",categories.get(id)));}start.put("categories",c);emit(event+"Start",start);
-  JSONArray batch=new JSONArray();for(int i=0;i<list.size();i++){if(generation!=accountGeneration)return;Provider.Item item=list.get(i);registerArtwork(item);store.put(key(kind,item),item);batch.put(item.json(kind,favorite(kind,item)));if(batch.length()==100||i==list.size()-1){emit(event+"Chunk",new JSONObject().put("request",request).put("kind",kind).put("items",batch));batch=new JSONArray();}}
-  emit(event+"End",json("request",request).put("kind",kind));main.post(()->{if(generation==accountGeneration)favoriteItemsChanged(kind);});
- }
- private void connect(JSONObject p,boolean save){channelRecall.clear();loadingLiveChannels=false;subscriptionRefreshing=false;artwork.clear();catalogEpoch.clear();accountGeneration++;int generation=accountGeneration;api=null;account=null;cache.clear();store.clear();workers.submit(()->{try{JSONObject copy=new JSONObject(p.toString());copy.put("agent",prefs().getString("agent","vlc").equals("vlc")?"VLC/3.0.21 LibVLC/3.0.21":"SakanIPTV/1.15.0");Provider client=new Provider(copy);client.login();main.post(()->{if(generation!=accountGeneration||destroyed)return;try{if(save){boolean updated=false;for(int i=0;i<accounts.length();i++)if(accounts.getJSONObject(i).optString("key").equals(p.optString("key"))){accounts.put(i,p);updated=true;break;}if(!updated)accounts.put(p);persist();}api=client;account=p;prefs().edit().putString("selected",p.optString("key")).apply();state();emit("connected",new JSONObject().put("key",p.optString("key")).put("name",p.optString("name")).put("mode",p.optString("mode")));historyChanged();favoriteChannelsChanged();refreshSubscription();if(prefs().getBoolean("openLastChannel",false)){try{JSONObject last=new JSONObject(historyPrefs().getString(accountKey()+":last","{}"));if(last.has("uid")&&!layout("live").hidden(true,last.optString("category"))&&!layout("live").hidden(false,last.optString("uid"))&&!parental.locked(accountKey(),"live",last.optString("category")))historyPlay("live",last.optString("uid"),true);}catch(Exception ignored){}}}catch(Exception e){error(safe(e),"connect");}});}catch(Exception e){if(generation==accountGeneration){try{emit("error",new JSONObject().put("message",safe(e)).put("request","connect").put("field",e instanceof Provider.LoginFailure?((Provider.LoginFailure)e).field:e instanceof java.net.UnknownHostException||e instanceof java.net.SocketTimeoutException||ConnectionDiagnostics.ssl(e)||ConnectionDiagnostics.plaintextTls(e)?"url":"").put("suggestHttp",p.optString("url").startsWith("https://")&&ConnectionDiagnostics.plaintextTls(e)));}catch(Exception ignored){error(safe(e),"connect");}}}});}
- public final class Bridge {
-  @JavascriptInterface public void call(String action,String payload){main.post(()->{try{dispatch(action,object(payload));}catch(Exception e){error(safe(e),"");}});}
- }
- private void dispatch(String action,JSONObject data)throws Exception{
-  if(parental.manages()&&Arrays.asList("edit","delete","save","settings","parental","organize").contains(action)){parental.require(()->{try{dispatch(action,data);}catch(Exception e){error(safe(e),"");}});return;}
-  switch(action){
-   case "parental":parental.settings(accountKey(),data.optString("kind","live"),data.optString("category","*"));break;
-   case "lockNow":parental.lockNow();break;
-   case "unlockCategory":{String kind=data.optString("kind"),category=data.optString("category");Runnable open=()->{state();try{emit("sectionUnlocked",new JSONObject().put("kind",kind).put("category",category));}catch(Exception ignored){}};if(parental.locked(accountKey(),kind,category))parental.require(open);else open.run();break;}
-   case "unlockSection":{String kind=data.optString("kind");parental.require(()->{state();emit("sectionUnlocked",json("kind",kind));});break;}
-   case "history":historyChanged();break;
-   case "subscription":refreshSubscription();break;
-   case "historyPlay":historyPlay(data.optString("kind"),data.optString("uid"),data.optBoolean("restart"));break;
-   case "clearHistory":{if(parental.manages()){parental.require(()->{clearWatchHistory(data.optString("kind"));});}else{clearWatchHistory(data.optString("kind"));}break;}
-   case "diagnostics":connectionTest();break;
-   case "previewBounds":previewBounds(data);break;
-   case "expandPreview":expandPreview();break;
-   case "stopPreview":if(inPlayer&&previewMode)stopPlayer();break;
-   case "itemOptions":{Provider.Item item=optionItem(data.optString("kind"),data.optString("uid"));if(item!=null)showItemOptions(item,data.optString("kind"));break;}
-   case "organize":if(parental.enabled()&&!parental.unlocked())parental.require(this::organizeMenu);else organizeMenu();break;
-   case "guide":{Provider.Item channel=store.get("live:"+data.optString("uid"));if(channel==null){JSONObject saved=WatchHistory.find(history(),"live",data.optString("uid"));if(saved==null)saved=savedFavorite(data.optString("uid"));if(saved!=null)channel=Provider.restored(saved);}if(channel==null)throw new Exception(tr("Select a channel first.","اختر قناة أولًا."));showGuide(channel,"");break;}
-   case "details":{Provider.Item known=store.get(data.optString("kind")+":"+data.optString("uid"));String kind=data.optString("kind");if(known==null){JSONObject saved=WatchHistory.find(history(),kind,data.optString("uid"));if(saved!=null)known=Provider.restored(saved);}final Provider.Item item=known;if(item==null)break;if(blocked(kind,item)){parental.require(()->{try{dispatch(action,data);}catch(Exception e){error(safe(e),"");}});break;}Provider client=api;int g=accountGeneration;workers.submit(()->{try{Provider.Item result=client.details(item,kind);if(g==accountGeneration){registerArtwork(result);}if(g==accountGeneration)emit("details",result.json(kind,favorite(kind,result)));}catch(Exception e){if(g==accountGeneration)emit("detailsError",json("message",safe(e)));}});break;}
-   case "ready":state();break;
-   case "deviceMode":{String mode=data.optString("mode");if(!mode.equals("mobile")&&!mode.equals("tv"))throw new Exception(tr("Choose Mobile or TV.","اختر موبايل أو شاشة."));if(!prefs().edit().putString("deviceMode",mode).commit())throw new Exception(tr("Could not save device mode. Try again.","تعذر حفظ نوع الجهاز. حاول مرة أخرى."));applyDeviceMode();state();break;}
-   case "checkUpdates":{String repo=data.optString("repository",updates.repository());updates.configure(repo,data.optBoolean("automatic",updates.automatic()));updates.check(true);break;}
-   case "cancelPlay":playGeneration++;break;
-   case "connect":{if(deviceMode().isEmpty())throw new Exception(tr("Choose Mobile or TV first.","اختر موبايل أو شاشة أولًا."));JSONObject p=find(data.optString("key"));if(p==null)throw new Exception(l("الحساب غير موجود"));connect(p,false);break;}
-   case "edit":{JSONObject p=find(data.optString("key"));if(p!=null)emit("edit",p);break;}
-   case "save":{if(deviceMode().isEmpty())throw new Exception(tr("Choose Mobile or TV first.","اختر موبايل أو شاشة أولًا."));JSONObject p=new JSONObject();String existing=data.optString("key");p.put("key",find(existing)==null?UUID.randomUUID().toString():existing);p.put("name",data.optString("name").trim().isEmpty()?l("اشتراكي"):data.optString("name").trim());p.put("url",Provider.normalize(data.optString("url")));String mode=data.optString("mode");if(!mode.equals("MAC")&&!mode.equals("XTREAM"))throw new Exception(l("نوع حساب غير صحيح"));p.put("mode",mode);for(String field:new String[]{"user","pass","mac","serial","device"})p.put(field,field.equals("pass")?data.optString(field):data.optString(field).trim());if(mode.equals("XTREAM")&&(p.optString("user").isEmpty()||p.optString("pass").isEmpty()))throw new Exception(l("أدخل اسم المستخدم وكلمة المرور"));connect(p,true);break;}
-   case "delete":{String id=data.optString("key");for(int i=0;i<accounts.length();i++)if(accounts.getJSONObject(i).optString("key").equals(id)){accounts.remove(i);break;}persist();if(account!=null&&account.optString("key").equals(id)){api=null;account=null;accountGeneration++;cache.clear();store.clear();emit("disconnected",new JSONObject());}state();break;}
-   case "catalog":{Provider client=api;if(client==null)throw new Exception(l("أضف حسابًا واتصل به أولًا"));String kind=data.optString("kind","live"),category=data.optString("category","*"),request=data.optString("request");if(parental.locked(accountKey(),kind,category)){error(tr("This section is PIN protected. Unlock it from the navigation menu.","هذا القسم محمي برقم سري. افتحه من القائمة الرئيسية."),request);break;}if(!Arrays.asList("live","vod","series").contains(kind))throw new Exception(l("مكتبة غير صحيحة"));if(kind.equals("series")&&client.macMode){error(l("المسلسلات متاحة حاليًا لحسابات Xtream"),request);break;}int generation=accountGeneration;if(data.optBoolean("refresh")){catalogEpoch.put(kind,catalogEpoch(kind)+1);for(String cached:new ArrayList<>(cache.keySet()))if(cached.startsWith(kind+":"))cache.remove(cached);}int epoch=catalogEpoch(kind);workers.submit(()->{try{LinkedHashMap<String,String> categories=client.categories(kind);List<Provider.Item> list=cache.get(kind+":"+category);if(list==null){list=client.items(kind,category);if(generation==accountGeneration&&epoch==catalogEpoch(kind))cache.put(kind+":"+category,list);}if(epoch!=catalogEpoch(kind))return;sendItems("catalog",request,kind,list,categories,generation);if(data.optBoolean("refresh"))main.post(this::refreshSubscription);}catch(Exception e){if(generation==accountGeneration)error(safe(e),request);}});break;}
-   case "episodes":{Provider client=api;if(client==null)break;Provider.Item series=store.get("series:"+data.optString("uid"));String request=data.optString("request");int generation=accountGeneration;if(series!=null&&blocked("series",series)){parental.require(()->{try{dispatch(action,data);}catch(Exception e){error(safe(e),"");}});break;}if(series==null||!series.folder)throw new Exception(l("اختر مسلسلًا من القائمة"));workers.submit(()->{try{List<Provider.Item> episodes=client.episodes(series);if(generation!=accountGeneration)return;registerArtwork(series);emit("details",series.json("series",favorite("series",series)));sendItems("episodes",request,"series",episodes,null,generation);}catch(Exception e){if(generation==accountGeneration)error(safe(e),request);}});break;}
-   case "play":{String kind=data.optString("kind");if(kind.equals("live")&&data.optBoolean("preview")){if(inPlayer&&previewEligible&&playing!=null&&("item:"+playing.id).equals(data.optString("uid"))){if(previewMode)expandPreview();break;}previewMode=true;previewEligible=true;}Provider.Item item=store.get(kind+":"+data.optString("uid"));if((item==null||api!=null&&api.macMode&&item.cmd.isEmpty())&&(WatchHistory.find(history(),kind,data.optString("uid"))!=null||savedFavorite(kind,data.optString("uid"))!=null)){historyPlay(kind,data.optString("uid"),data.optBoolean("restart"));break;}if(item==null||item.folder)throw new Exception(l("اختر قناة أو حلقة من القائمة"));if(data.optBoolean("restart"))beginPlayback(item,kind,0,true);else startPlayback(item,kind);break;}
-   case "favorite":{String kind=data.optString("kind");Provider.Item item=store.get(kind+":"+data.optString("uid"));if(item==null){JSONObject saved=WatchHistory.find(history(),kind,data.optString("uid"));if(saved==null)saved=savedFavorite(kind,data.optString("uid"));if(saved!=null){item=Provider.restored(saved);store.put(key(kind,item),item);}}if(item==null||account==null)break;boolean value=!favorite(kind,item);getSharedPreferences("favorites",0).edit().putBoolean(account.optString("key")+":"+key(kind,item),value).putBoolean(account.optString("key")+":"+kind+":"+item.id,value).apply();emit("favorite",new JSONObject().put("kind",kind).put("uid",data.optString("uid")).put("favorite",value));favoriteChannelsChanged();historyChanged();break;}
-   case "settings":{String mode=data.optString("deviceMode",deviceMode());if(mode.equals("mobile")||mode.equals("tv"))prefs().edit().putString("deviceMode",mode).apply();applyDeviceMode();updates.configure(data.optString("updateRepository",updates.repository()),data.optBoolean("automaticUpdates",updates.automatic()));String f=data.optString("format","auto"),agent=data.optString("agent","vlc");if(!Arrays.asList("auto","hls","ts").contains(f))f="auto";if(!Arrays.asList("vlc","sakan").contains(agent))agent="vlc";prefs().edit().putString("bufferProfile",BufferProfile.of(data.optString("bufferProfile",prefs().getString("bufferProfile","balanced"))).id).putBoolean("openLastChannel",data.optBoolean("openLastChannel",prefs().getBoolean("openLastChannel",false))).putBoolean("smartReconnect",data.optBoolean("smartReconnect",prefs().getBoolean("smartReconnect",true))).putBoolean("pip",data.optBoolean("pip",prefs().getBoolean("pip",true))).putString("format",f).putString("agent",agent).putString("language",AppLanguage.language(data.optString("language",language()))).apply();applyNativeLocale();if(api!=null)api.profile.put("agent",agent.equals("vlc")?"VLC/3.0.21 LibVLC/3.0.21":"SakanIPTV/1.15.0");state();emit("toast",json("message",l("تم حفظ إعدادات التشغيل")));break;}
+  private final ExecutorService workers = Executors.newFixedThreadPool(3);
+  private final Handler main = new Handler(Looper.getMainLooper());
+  private final Map<String, Provider.Item> store = new ConcurrentHashMap<>();
+  private final Map<String, List<Provider.Item>> cache = new ConcurrentHashMap<>();
+  private JSONArray accounts = new JSONArray();
+  private Provider api;
+  private JSONObject account;
+  private FrameLayout webHost;
+  private boolean previewMode = false, previewEligible = false, previewRectVisible = false;
+  private float previewX, previewY, previewW, previewH, previewViewport;
+  private WebView web;
+  private ExoPlayer player;
+  private PlayerView playerView;
+  private TextView playerState;
+  private Provider.Item playing;
+  private String playingKind = "live";
+  private List<String> urls = new ArrayList<>();
+  private int attempt = 0, playGeneration = 0;
+  private volatile int accountGeneration = 0;
+  private boolean destroyed = false, inPlayer = false, showingFailure = false, foreground = false;
+  private ParentalControls parental;
+  private LinearLayout playerHeader, playerOverlay;
+  private FrameLayout playerStage;
+  private TextView programmeText;
+  private android.media.session.MediaSession mediaSession;
+  private boolean playIntent = true,
+      playerReady = false,
+      archivePlaying = false,
+      lastTransient = true,
+      seekApplied = false;
+  private Programme archivedProgramme;
+  private long initialSeek = 0;
+  private int reconnectAttempt = 0;
+  private Runnable reconnectTask, stallTask, stableTask;
+  private final Set<String> artwork =
+      Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+  private final Map<String, Integer> catalogEpoch = new ConcurrentHashMap<>();
+  private boolean subscriptionRefreshing = false;
+  private ProgressBar streamLoading;
+  private LinearLayout playerChrome;
+  private boolean consumeRevealKey = false;
+  private LinearLayout channelBar;
+  private boolean loadingLiveChannels = false;
+  private final ChannelRecall channelRecall = new ChannelRecall();
+  private AppUpdates updates;
+  private AppLanguage strings;
+  private int previousOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+  private final List<String> failures = new ArrayList<>();
+  private Runnable watchdog;
+  private String returnOrientation = "";
+  private Runnable sleepTask;
+  private long sleepDeadlineMs = 0;
+  private char[] pendingBackupPassphrase;
+  private static final int REQUEST_EXPORT_BACKUP = 4101;
+  private static final int REQUEST_IMPORT_BACKUP = 4102;
+
+  private android.content.SharedPreferences prefs() {
+    return getSharedPreferences("options", 0);
   }
- }
- private Button playerButton(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setTextSize(13);b.setTextColor(Color.WHITE);b.setAllCaps(false);b.setMinWidth(0);b.setMinHeight(0);b.setPadding(dp(8),0,dp(8),0);android.graphics.drawable.StateListDrawable background=new android.graphics.drawable.StateListDrawable();for(int i=0;i<3;i++){android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();shape.setColor(i==0?0xee176d7f:i==1?0xee0d8a9b:0xb31c4358);shape.setCornerRadius(dp(6));shape.setStroke(dp(1),i<2?0xff8feafa:0x668bbbcf);background.addState(i==0?new int[]{android.R.attr.state_focused}:i==1?new int[]{android.R.attr.state_pressed}:new int[]{},shape);}b.setBackground(background);b.setOnClickListener(v->{scheduleControlsHide();action.run();});return b;}
- private Provider.Item optionItem(String kind,String uid){Provider.Item item=store.get(kind+":"+uid);if(item!=null)return item;JSONObject saved=WatchHistory.find(history(),kind,uid);if(saved==null)saved=savedFavorite(kind,uid);return saved==null?null:Provider.restored(saved);}
- private void showItemOptions(Provider.Item item,String kind){if(item==null||account==null)return;int generation=accountGeneration;if(blocked(kind,item)){parental.require(()->showItemOptions(item,kind));return;}List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();String uid=(item.folder?"folder:":"item:")+item.id;
-  if(!item.folder){labels.add(tr("Watch now","شاهد الآن"));actions.add(()->{closeOverlay();try{dispatch("play",new JSONObject().put("kind",kind).put("uid",uid));}catch(Exception e){error(safe(e),"");}});}
-  labels.add(favorite(kind,item)?tr("Remove from favorites","إزالة من المفضلة"):tr("Add to favorites","إضافة إلى المفضلة"));actions.add(()->{try{dispatch("favorite",new JSONObject().put("kind",kind).put("uid",uid));}catch(Exception e){error(safe(e),"");}});
-  if(kind.equals("live")){labels.add(tr("Programme guide / Catch-up","دليل البرامج والإعادة"));actions.add(()->showGuide(item,""));}
-  labels.add(tr("Open category","فتح الباقة"));actions.add(()->{if(inPlayer)stopPlayer();try{dispatch("unlockCategory",new JSONObject().put("kind",kind).put("category",item.category));}catch(Exception e){error(safe(e),"");}});
-  labels.add(tr("Move to top","نقل للبداية"));actions.add(()->editItemLayout(kind,item,false));labels.add(tr("Hide channel / title","إخفاء القناة / العنوان"));actions.add(()->new AlertDialog.Builder(this).setTitle(item.name).setMessage(tr("Hide this item? Restore it through Settings > Organize channels and categories.","إخفاء هذا العنصر؟ يمكنك إظهاره مجددًا من الإعدادات ← ترتيب القنوات والباقات.")).setPositiveButton(tr("Hide","إخفاء"),(d,w)->editItemLayout(kind,item,true)).setNegativeButton(tr("Cancel","إلغاء"),null).show());
-  labels.add(tr("Parental controls","الرقابة الأبوية"));actions.add(()->parental.settings(accountKey(),kind,item.category));new AlertDialog.Builder(this).setTitle(item.name).setItems(labels.toArray(new String[0]),(d,w)->{if(generation==accountGeneration)actions.get(w).run();}).setNegativeButton(tr("Cancel","إلغاء"),null).show();
- }
- private void editItemLayout(String kind,Provider.Item item,boolean hide){if(parental.manages()){parental.require(()->editItemLayout(kind,item,hide));return;}CatalogLayout value=layout(kind);String uid=(item.folder?"folder:":"item:")+item.id;if(hide)value.hide(false,uid,true);else{LinkedHashSet<String> ids=new LinkedHashSet<>();List<Provider.Item> all=cache.get(kind+":*");if(all!=null)for(Provider.Item current:all)ids.add((current.folder?"folder:":"item:")+current.id);else for(Map.Entry<String,Provider.Item> row:store.entrySet())if(row.getKey().startsWith(kind+":"))ids.add((row.getValue().folder?"folder:":"item:")+row.getValue().id);ids.add(uid);List<String> ordered=value.ordered(false,ids);if(!ordered.isEmpty())value.move(false,uid,ordered.get(0),ids);}saveLayout(kind,value);if(playerOverlay!=null)closeOverlay();Toast.makeText(this,hide?tr("Hidden. Restore it from Organize.","تم الإخفاء. يمكنك إظهاره من ترتيب القوائم."):tr("Moved to the top.","تم النقل للبداية."),0).show();}
- private int catalogEpoch(String kind){Integer value=catalogEpoch.get(kind);return value==null?0:value;}
- private void registerArtwork(Provider.Item item){Provider client=api;if(client==null)return;item.cover=client.artworkUrl(item.cover);if(!item.cover.isEmpty())artwork.add(item.cover);}
- private String favoriteStorageKey(String kind){return accountKey()+(kind.equals("live")?"":":"+kind);}
- private JSONObject savedFavorite(String uid){return savedFavorite("live",uid);}
- private JSONObject savedFavorite(String kind,String uid){try{JSONArray list=new JSONArray(getSharedPreferences("favorite_items",0).getString(favoriteStorageKey(kind),"[]"));return WatchHistory.find(list,kind,uid);}catch(Exception ignored){}return null;}
- private void favoriteChannelsChanged(){if(account==null)return;for(String kind:new String[]{"live","vod","series"})favoriteItemsChanged(kind);}
- private void favoriteItemsChanged(String kind){try{LinkedHashMap<String,Provider.Item> items=new LinkedHashMap<>();JSONArray saved=new JSONArray(getSharedPreferences("favorite_items",0).getString(favoriteStorageKey(kind),"[]"));for(int i=0;i<saved.length();i++){Provider.Item item=Provider.restored(saved.getJSONObject(i));items.put(key(kind,item),item);}JSONArray recent=history();for(int i=0;i<recent.length();i++){JSONObject entry=recent.optJSONObject(i);if(entry!=null&&entry.optString("kind").equals(kind)){Provider.Item item=Provider.restored(entry);items.put(key(kind,item),item);}}for(Map.Entry<String,Provider.Item> entry:store.entrySet())if(entry.getKey().startsWith(kind+":"))items.put(entry.getKey(),entry.getValue());JSONArray persist=new JSONArray(),visible=new JSONArray();for(Provider.Item item:arrange(kind,new ArrayList<>(items.values())))if(favorite(kind,item)){registerArtwork(item);JSONObject value=item.json(kind,true);persist.put(value);if(!blocked(kind,item)&&!hidden(kind,item)){visible.put(value);store.put(key(kind,item),item);}}getSharedPreferences("favorite_items",0).edit().putString(favoriteStorageKey(kind),persist.toString()).apply();emit(kind.equals("live")?"favoriteChannels":"favoriteItems",json("items",visible).put("kind",kind));}catch(Exception ignored){}}
- private void refreshSubscription(){Provider client=api;if(client==null)return;try{emit("subscription",json("key",accountKey()).put("expiry",client.expiry.json()));}catch(Exception ignored){}if(subscriptionRefreshing)return;subscriptionRefreshing=true;int generation=accountGeneration;workers.submit(()->{try{client.refreshSubscription();}catch(Exception ignored){}main.post(()->{if(generation!=accountGeneration||destroyed)return;subscriptionRefreshing=false;try{emit("subscription",new JSONObject().put("key",accountKey()).put("expiry",client.expiry.json()));}catch(Exception ignored){}});});}
- private String tr(String en,String ar){return language().equals("ar")?ar:en;}
- private String accountKey(){return account==null?"":account.optString("key");}
- private android.content.SharedPreferences historyPrefs(){return getSharedPreferences("history",0);}
- private JSONArray watchProgress(){try{return new JSONArray(getSharedPreferences("watch_progress",0).getString(accountKey(),"[]"));}catch(Exception ignored){return new JSONArray();}}
- private void clearWatchHistory(String kind){if(!kind.equals("live")&&!kind.equals("vod")&&!kind.equals("series"))return;historyPrefs().edit().putString(accountKey(),WatchHistory.withoutKind(history(),kind).toString()).apply();if(kind.equals("live"))historyPrefs().edit().remove(accountKey()+":last").apply();try{JSONArray progress=new JSONArray(getSharedPreferences("watch_progress",0).getString(accountKey(),"[]"));getSharedPreferences("watch_progress",0).edit().putString(accountKey(),WatchHistory.withoutKind(progress,kind).toString()).apply();}catch(Exception ignored){}historyChanged();}
- private JSONArray history(){try{return new JSONArray(historyPrefs().getString(accountKey(),"[]"));}catch(Exception e){return new JSONArray();}}
- private void historyChanged(){try{JSONArray recent=history(),out=new JSONArray();for(int i=0;i<recent.length();i++){JSONObject e=recent.optJSONObject(i);if(e!=null&&!parental.locked(accountKey(),e.optString("kind"),e.optString("category"))&&!layout(e.optString("kind")).hidden(true,e.optString("category"))&&!layout(e.optString("kind")).hidden(false,e.optString("uid"))){e.put("favorite",favorite(e.optString("kind"),Provider.restored(e)));{Provider.Item item=Provider.restored(e);registerArtwork(item);e.put("cover",item.cover);}out.put(e);}}emit("history",new JSONObject().put("items",out).put("progress",watchProgress()));}catch(Exception ignored){}}
- private void remember(){if(account==null||playing==null||player==null||!playerReady)return;try{JSONObject entry=playing.json(playingKind,favorite(playingKind,playing));long position=Math.max(0,player.getCurrentPosition()),duration=player.getDuration();if(duration<=0&&playing.durationSeconds>0)duration=playing.durationSeconds*1000;entry.put("positionMs",playingKind.equals("live")?0:position).put("durationMs",duration>0?duration:0).put("resumable",!playingKind.equals("live")&&WatchHistory.resumable(position,duration)).put("watchedAt",System.currentTimeMillis());if(!playingKind.equals("live"))getSharedPreferences("watch_progress",0).edit().putString(accountKey(),WatchHistory.remember(watchProgress(),new JSONObject().put("kind",playingKind).put("uid",entry.getString("uid")).put("positionMs",position).put("durationMs",duration>0?duration:0).put("resumable",entry.optBoolean("resumable")),2000).toString()).apply();historyPrefs().edit().putString(accountKey(),WatchHistory.remember(history(),entry,100).toString()).apply();if(playingKind.equals("live")&&!archivePlaying)historyPrefs().edit().putString(accountKey()+":last",entry.toString()).apply();}catch(Exception ignored){}}
- private final Runnable progressTick=new Runnable(){public void run(){if(!destroyed&&inPlayer){remember();main.postDelayed(this,10000);}}};
- private void historyPlay(String kind,String uid,boolean restart){JSONObject entry=WatchHistory.find(history(),kind,uid);if(entry==null)entry=savedFavorite(kind,uid);if(entry==null)return;final JSONObject savedEntry=entry;Provider.Item cached=store.get(kind+":"+uid);if(cached!=null&&(!api.macMode||!cached.cmd.isEmpty())){if(restart)beginPlayback(cached,kind,0,true);else startPlayback(cached,kind);return;}Provider client=api;int generation=accountGeneration;workers.submit(()->{try{Provider.Item item=Provider.restored(savedEntry);if(client.macMode){item=null;for(Provider.Item candidate:client.items(kind,savedEntry.optString("category","*")))if(candidate.id.equals(savedEntry.optString("id"))){item=candidate;break;}if(item==null)throw new Exception(tr("This item is no longer in the subscription.","هذا العنصر لم يعد موجودًا في الاشتراك."));if(item.cmd.isEmpty())throw new Exception(tr("The portal did not supply a stream command.","البوابة لم ترجع أمر تشغيل للبث."));}Provider.Item selected=item;main.post(()->{if(generation!=accountGeneration||destroyed)return;store.put(key(kind,selected),selected);if(restart)beginPlayback(selected,kind,0,true);else startPlayback(selected,kind);});}catch(Exception e){if(generation==accountGeneration)error(safe(e),"history");}});}
- private boolean blocked(String kind,Provider.Item item){return parental.locked(accountKey(),kind,item.category);}
- private void startPlayback(Provider.Item item,String kind){if(blocked(kind,item)){parental.require(()->startPlayback(item,kind));return;}JSONObject saved=WatchHistory.find(watchProgress(),kind,(item.folder?"folder:":"item:")+item.id);if(saved==null)saved=WatchHistory.find(history(),kind,(item.folder?"folder:":"item:")+item.id);if(!kind.equals("live")&&saved!=null&&saved.optBoolean("resumable")){long position=saved.optLong("positionMs");new AlertDialog.Builder(this).setTitle(tr("Continue watching","أكمل المشاهدة")).setMessage(item.name+"\n"+clockDuration(position)).setPositiveButton(tr("Resume","استكمال"),(d,w)->beginPlayback(item,kind,position,true)).setNeutralButton(tr("Start over","من البداية"),(d,w)->beginPlayback(item,kind,0,true)).setNegativeButton(tr("Cancel","إلغاء"),null).show();return;}beginPlayback(item,kind,0,true);}
- private String clockDuration(long millis){long seconds=Math.max(0,millis/1000);return String.format(Locale.ROOT,"%d:%02d:%02d",seconds/3600,(seconds/60)%60,seconds%60);}
- private void preparePlayer(Provider.Item item,String kind,long position){playing=item;playingKind=kind;urls=Collections.emptyList();initialSeek=position;attempt=0;failures.clear();showingFailure=false;showPlayer();playerState.setText(tr("Preparing stream…","جارٍ تجهيز البث…"));}
- private void preparationFailed(Exception failure){if(streamLoading!=null)streamLoading.setVisibility(View.GONE);showingFailure=true;new AlertDialog.Builder(this).setTitle(tr("Could not prepare stream","تعذر تجهيز البث")).setMessage(safe(failure)).setPositiveButton(tr("Retry","إعادة المحاولة"),(d,w)->{showingFailure=false;retry();}).setNegativeButton(tr("Back","رجوع"),(d,w)->stopPlayer()).setOnCancelListener(d->stopPlayer()).show();}
- private void beginPlayback(Provider.Item item,String kind,long position,boolean userAction){if(blocked(kind,item)){parental.require(()->beginPlayback(item,kind,position,userAction));return;}Provider client=api;if(client==null)return;if(!kind.equals("live")){previewMode=false;previewEligible=false;}remember();if(userAction){playIntent=true;reconnectAttempt=0;archivePlaying=false;archivedProgramme=null;}int current=++playGeneration,generation=accountGeneration;preparePlayer(item,kind,position);workers.submit(()->{try{List<String> links=client.streams(item,kind,prefs().getString("format","auto"));if(links.isEmpty())throw new IOException(tr("The provider did not supply a stream URL.","المزوّد لم يرجع رابطًا للبث."));main.post(()->{if(current!=playGeneration||generation!=accountGeneration||destroyed||!inPlayer)return;urls=links;openAttempt();});}catch(Exception e){main.post(()->{if(current==playGeneration&&generation==accountGeneration&&inPlayer&&!destroyed)preparationFailed(e);});}});}
- private void startCatchup(Provider.Item channel,Programme programme){beginCatchup(channel,programme,true);}
- private void beginCatchup(Provider.Item channel,Programme programme,boolean userAction){if(blocked("live",channel)){parental.require(()->beginCatchup(channel,programme,userAction));return;}Provider client=api;if(client==null)return;previewMode=false;previewEligible=false;remember();if(userAction){playIntent=true;reconnectAttempt=0;}archivePlaying=true;archivedProgramme=programme;int current=++playGeneration,generation=accountGeneration;preparePlayer(channel,"live",0);workers.submit(()->{try{String link=client.catchup(channel,programme);main.post(()->{if(current!=playGeneration||generation!=accountGeneration||destroyed||!inPlayer)return;urls=Collections.singletonList(link);openAttempt();});}catch(Exception e){main.post(()->{if(current==playGeneration&&generation==accountGeneration&&inPlayer&&!destroyed)preparationFailed(e);});}});}
- private void previewEvent(){try{emit("previewState",new JSONObject().put("key",accountKey()).put("uid",playing==null?"":"item:"+playing.id).put("name",playing==null?"":playing.name).put("fullscreen",!previewMode));}catch(Exception ignored){}}
- private void previewBounds(JSONObject data){previewRectVisible=data.optBoolean("visible");previewX=(float)data.optDouble("x",0);previewY=(float)data.optDouble("y",0);previewW=(float)data.optDouble("width",0);previewH=(float)data.optDouble("height",0);previewViewport=(float)data.optDouble("viewport",0);layoutPreview();}
- private void layoutPreview(){if(!previewMode||!inPlayer||playerStage==null||webHost==null)return;int[] rect=previewRectVisible?PreviewViewport.map(previewX,previewY,previewW,previewH,previewViewport,web.getWidth(),web.getHeight()):null;if(rect==null){playerStage.setVisibility(View.GONE);return;}FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(rect[2],rect[3],Gravity.TOP|Gravity.LEFT);params.leftMargin=rect[0];params.topMargin=rect[1];playerStage.setLayoutParams(params);playerStage.setVisibility(View.VISIBLE);}
- private void detachPreviewStage(){if(webHost!=null&&playerStage!=null&&playerStage.getParent()==webHost)webHost.removeView(playerStage);}
- private void showPreviewPlayer(boolean keepEngine){main.removeCallbacks(hideControlsTask);consumeRevealKey=false;boolean first=!inPlayer;if(first)previousOrientation=getRequestedOrientation();if(keepEngine){if(playerView!=null)playerView.setPlayer(null);detachPreviewStage();}else release();inPlayer=true;previewMode=true;playerReady=keepEngine&&player!=null&&player.getPlaybackState()==Player.STATE_READY;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);immersivePlayer(false);playerChrome=null;playerHeader=null;channelBar=null;playerOverlay=null;playerState=new TextView(this);programmeText=new TextView(this);playerStage=new FrameLayout(this);playerStage.setBackgroundColor(Color.BLACK);playerView=new PlayerView(this);playerView.setFocusable(false);playerView.setUseController(false);playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);playerStage.addView(playerView,new FrameLayout.LayoutParams(-1,-1));streamLoading=new ProgressBar(this);playerStage.addView(streamLoading,new FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER));Button expand=new Button(this);expand.setText("");expand.setBackgroundColor(Color.TRANSPARENT);expand.setFocusable(false);expand.setContentDescription(tr("Expand preview","تكبير المعاينة"));expand.setOnClickListener(v->expandPreview());playerStage.addView(expand,new FrameLayout.LayoutParams(-1,-1));webHost.addView(playerStage,new FrameLayout.LayoutParams(1,1));if(webHost.getParent()==null)setContentView(webHost);if(!web.hasFocus())web.requestFocus();if(keepEngine&&player!=null){playerView.setPlayer(player);streamLoading.setVisibility(View.GONE);}layoutPreview();main.removeCallbacks(progressTick);main.postDelayed(progressTick,10000);startMediaSession();mediaState();previewEvent();emit("requestPreviewBounds",new JSONObject());}
- private void expandPreview(){if(!inPlayer||!previewMode)return;previewMode=false;if(!television())setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);showFullPlayer(true);previewEvent();if(player!=null){playIntent=true;player.play();}}
- private void shrinkPreview(){if(!inPlayer||!previewEligible||!playingKind.equals("live"))return;previewMode=true;setRequestedOrientation(previousOrientation);showPreviewPlayer(true);}
- private void immersivePlayer(boolean active){androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),!active);androidx.core.view.WindowInsetsControllerCompat bars=androidx.core.view.WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView());if(active){bars.setSystemBarsBehavior(androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());}else bars.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars());}
- private boolean controlsVisible(){if(previewMode)return false;return playerChrome!=null&&playerChrome.getVisibility()==View.VISIBLE||playerView!=null&&playerView.isControllerFullyVisible();}
- private void scheduleControlsHide(){main.removeCallbacks(hideControlsTask);if(inPlayer&&!previewMode&&!pipActive())main.postDelayed(hideControlsTask,PlaybackNavigation.CONTROLS_TIMEOUT_MS);}
- private final Runnable hideControlsTask=new Runnable(){public void run(){if(!inPlayer||previewMode||pipActive())return;if(foreground&&!getWindow().getDecorView().hasWindowFocus()){main.postDelayed(this,PlaybackNavigation.CONTROLS_TIMEOUT_MS);return;}hidePlayerControls();}};
- private void hidePlayerControls(){main.removeCallbacks(hideControlsTask);if(previewMode)return;if(playerChrome!=null)playerChrome.setVisibility(View.GONE);if(playerView!=null){playerView.hideController();if(inPlayer&&foreground&&playerOverlay==null)playerView.requestFocus();}}
- private void showPlayerControls(){if(!inPlayer||previewMode||pipActive()||playerOverlay!=null)return;if(playerChrome!=null)playerChrome.setVisibility(View.VISIBLE);if(playerView!=null)playerView.showController();scheduleControlsHide();}
- private int resizeMode(){return prefs().getBoolean("fitVideo",false)?AspectRatioFrameLayout.RESIZE_MODE_FIT:AspectRatioFrameLayout.RESIZE_MODE_ZOOM;}
- private void toggleVideoFit(){boolean fit=playerView.getResizeMode()!=AspectRatioFrameLayout.RESIZE_MODE_FIT;prefs().edit().putBoolean("fitVideo",fit).apply();playerView.setResizeMode(resizeMode());Toast.makeText(this,fit?tr("Fit video · preserve all edges","ملاءمة الفيديو · إظهار كل الأطراف"):tr("Fill screen · crop edges when needed","ملء الشاشة · قص الأطراف عند الحاجة"),0).show();}
- private void showPlayer(){if(previewMode){showPreviewPlayer(false);return;}showFullPlayer(false);}
- private void showFullPlayer(boolean keepEngine){boolean first=!inPlayer;if(first){previousOrientation=getRequestedOrientation();if(!television())setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}if(keepEngine){if(playerView!=null)playerView.setPlayer(null);detachPreviewStage();}else release();inPlayer=true;playerReady=keepEngine&&player!=null&&player.getPlaybackState()==Player.STATE_READY;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);immersivePlayer(true);
-  playerStage=new FrameLayout(this);playerStage.setBackgroundColor(Color.BLACK);playerStage.setLayoutDirection(language().equals("ar")?View.LAYOUT_DIRECTION_RTL:View.LAYOUT_DIRECTION_LTR);
-  playerView=new PlayerView(this);playerView.setFocusable(true);playerView.setResizeMode(resizeMode());playerView.setControllerAutoShow(false);playerView.setControllerShowTimeoutMs(PlaybackNavigation.CONTROLS_TIMEOUT_MS);playerView.setControllerHideOnTouch(true);playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);playerStage.addView(playerView,new FrameLayout.LayoutParams(-1,-1));streamLoading=new ProgressBar(this);streamLoading.setContentDescription(tr("Preparing stream","تجهيز البث"));playerStage.addView(streamLoading,new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER));
-  playerChrome=new LinearLayout(this);playerChrome.setOrientation(1);android.graphics.drawable.GradientDrawable shade=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xe608101d,0xb008101d,0x0008101d});playerChrome.setBackground(shade);playerChrome.setPadding(dp(10),dp(8),dp(10),dp(16));
-  playerHeader=new LinearLayout(this);playerHeader.setGravity(Gravity.CENTER_VERTICAL);Button close=playerButton("×",this::stopPlayer);close.setTextSize(24);close.setContentDescription(tr("Return to library","الرجوع للمكتبة"));playerHeader.addView(close,new LinearLayout.LayoutParams(dp(48),dp(44)));TextView title=new TextView(this);title.setText(playing.name+(archivePlaying?" · "+tr("Catch-up","إعادة"):""));title.setTextColor(Color.WHITE);title.setTextSize(18);title.setSingleLine(true);title.setGravity(Gravity.CENTER_VERTICAL);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(8),0,dp(8),0);playerHeader.addView(title,new LinearLayout.LayoutParams(0,dp(44),1));Button rotate=playerButton("⟳",this::rotatePlayback);rotate.setTextSize(24);rotate.setContentDescription(tr("Rotate screen","تدوير الشاشة"));playerHeader.addView(rotate,new LinearLayout.LayoutParams(dp(48),dp(44)));Button options=playerButton("⋮",this::playerMenu);options.setTextSize(24);options.setContentDescription(tr("Player options","خيارات المشغل"));playerHeader.addView(options,new LinearLayout.LayoutParams(dp(48),dp(44)));playerChrome.addView(playerHeader);
-  channelBar=null;if(playingKind.equals("live")){channelBar=new LinearLayout(this);channelBar.addView(playerButton(tr("Previous","السابق"),()->switchChannel(-1)),new LinearLayout.LayoutParams(0,dp(42),1));channelBar.addView(playerButton(tr("Channels","القنوات"),this::showChannels),new LinearLayout.LayoutParams(0,dp(42),1));channelBar.addView(playerButton(tr("Next","التالي"),()->switchChannel(1)),new LinearLayout.LayoutParams(0,dp(42),1));playerChrome.addView(channelBar);}
-  playerState=new TextView(this);playerState.setTextColor(Color.rgb(190,190,190));playerState.setTextSize(11);playerState.setPadding(dp(12),dp(2),dp(12),dp(2));playerChrome.addView(playerState);programmeText=new TextView(this);programmeText.setTextColor(Color.LTGRAY);programmeText.setTextSize(12);programmeText.setPadding(dp(12),dp(3),dp(12),dp(3));programmeText.setVisibility(View.GONE);programmeText.setOnClickListener(v->showGuide(playing,""));playerChrome.addView(programmeText);
-  playerStage.addView(playerChrome,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));playerView.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener)visibility->{if(!inPlayer||previewMode||pipActive())return;if(playerChrome!=null)playerChrome.setVisibility(visibility);if(visibility==View.VISIBLE)scheduleControlsHide();else{main.removeCallbacks(hideControlsTask);if(playerOverlay==null&&foreground)playerView.requestFocus();}});setContentView(playerStage);if(keepEngine&&player!=null){playerView.setPlayer(player);streamLoading.setVisibility(View.GONE);}playerView.requestFocus();showPlayerControls();main.removeCallbacks(progressTick);main.postDelayed(progressTick,10000);startMediaSession();mediaState();
- }
- private void playerMenu(){List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
-  if(playingKind.equals("live")){labels.add(tr("Previous channel","القناة السابقة"));actions.add(this::previousChannel);labels.add(tr("Programme guide / Catch-up","دليل البرامج والإعادة"));actions.add(()->showGuide(playing,""));}
-  labels.add(tr("Audio track","المسار الصوتي"));actions.add(()->chooseTrack(C.TRACK_TYPE_AUDIO));
-  labels.add(tr("Subtitles","الترجمة"));actions.add(()->chooseTrack(C.TRACK_TYPE_TEXT));
-  labels.add(tr("Buffering","التخزين المؤقت"));actions.add(this::chooseBuffer);
-  labels.add(tr("Floating player","نافذة مشاهدة عائمة"));actions.add(this::enterFloating);
-  labels.add(tr("Fit / fill screen","ملاءمة / ملء الشاشة"));actions.add(this::toggleVideoFit);
-  labels.add(tr("Stream format","صيغة البث"));actions.add(this::chooseFormat);
-  labels.add(tr("Connection test","اختبار الاتصال"));actions.add(this::connectionTest);
-  labels.add(tr("Toggle favorite","إضافة / إزالة من المفضلة"));actions.add(()->{try{dispatch("favorite",new JSONObject().put("kind",playingKind).put("uid","item:"+playing.id));}catch(Exception ignored){}});
-  new AlertDialog.Builder(this).setTitle(tr("Player options","خيارات المشغل")).setItems(labels.toArray(new String[0]),(d,w)->actions.get(w).run()).show();
- }
- private void closeOverlay(){if(playerOverlay!=null&&playerStage!=null){View focus=getCurrentFocus();if(focus!=null)((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(focus.getWindowToken(),0);playerStage.removeView(playerOverlay);playerOverlay=null;playerView.requestFocus();}}
- private void showChannels(){hidePlayerControls();List<Provider.Item> channels=cache.get("live:*");if(channels==null){ensureLiveChannels(rows->showChannels());return;}closeOverlay();playerOverlay=new LinearLayout(this);playerOverlay.setOrientation(1);playerOverlay.setPadding(dp(8),dp(8),dp(8),dp(8));playerOverlay.setBackgroundColor(Color.argb(246,24,57,74));LinearLayout head=new LinearLayout(this);TextView name=new TextView(this);name.setText(tr("Channels","القنوات"));name.setTextColor(Color.WHITE);head.addView(name,new LinearLayout.LayoutParams(0,dp(40),1));head.addView(playerButton("×",this::closeOverlay),new LinearLayout.LayoutParams(dp(44),dp(40)));playerOverlay.addView(head);EditText query=new EditText(this);query.setSingleLine(true);query.setHint(tr("Search channels","ابحث عن قناة"));query.setTextColor(Color.WHITE);query.setHintTextColor(Color.GRAY);playerOverlay.addView(query);ListView list=new ListView(this);playerOverlay.addView(list,new LinearLayout.LayoutParams(-1,0,1));List<Provider.Item> visible=new ArrayList<>();Runnable filter=()->{visible.clear();List<String> labels=new ArrayList<>();String q=query.getText().toString().toLowerCase(Locale.ROOT);for(Provider.Item channel:visibleChannels())if(channel.name.toLowerCase(Locale.ROOT).contains(q)){visible.add(channel);labels.add((channel.id.equals(playing.id)?"▶ ":"")+channel.name);}list.setAdapter(nativeAdapter(labels,true));};query.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int n){}public void onTextChanged(CharSequence s,int a,int b,int c){filter.run();}public void afterTextChanged(android.text.Editable e){}});list.setOnItemClickListener((p,v,position,id)->{Provider.Item selected=visible.get(position);closeOverlay();startPlayback(selected,"live");});list.setOnItemLongClickListener((p,v,position,id)->{showItemOptions(visible.get(position),"live");return true;});FrameLayout.LayoutParams layout=new FrameLayout.LayoutParams(Math.min(dp(340),(int)(getResources().getDisplayMetrics().widthPixels*.78)),-1,language().equals("ar")?Gravity.RIGHT:Gravity.LEFT);playerStage.addView(playerOverlay,layout);filter.run();list.requestFocus();}
- private ArrayAdapter<String> nativeAdapter(List<String> labels){return nativeAdapter(labels,false);}
- private ArrayAdapter<String> nativeAdapter(List<String> labels,boolean dark){return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels){@Override public View getView(int position,View convert,ViewGroup parent){TextView v=(TextView)super.getView(position,convert,parent);v.setTextColor(dark?Color.WHITE:Color.rgb(21,61,80));v.setTextSize(16);v.setMinHeight(dp(52));return v;}};}
- private void showGuide(Provider.Item channel,String day){if(blocked("live",channel)){parental.require(()->showGuide(channel,day));return;}int generation=accountGeneration;Provider client=api;LinearLayout content=new LinearLayout(this);content.setOrientation(1);content.setPadding(dp(10),dp(6),dp(10),dp(6));Spinner dates=new Spinner(this);List<String> dayValues=new ArrayList<>(),dayLabels=new ArrayList<>();java.text.SimpleDateFormat keyDate=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT);keyDate.setTimeZone(client.timeZone());Calendar date=Calendar.getInstance(client.timeZone());for(int n=0;n<8;n++){dayValues.add(keyDate.format(date.getTime()));dayLabels.add((n==0?tr("Today","اليوم"):n==1?tr("Yesterday","أمس"):keyDate.format(date.getTime())));date.add(Calendar.DAY_OF_MONTH,-1);}dates.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,dayLabels));content.addView(dates);TextView note=new TextView(this);note.setTextColor(Color.LTGRAY);note.setTextSize(12);note.setText(tr("Catch-up appears only for recordings reported by your provider.","الإعادة تظهر فقط للتسجيلات التي يؤكد مزودك توافرها."));content.addView(note);ListView list=new ListView(this);content.addView(list,new LinearLayout.LayoutParams(-1,dp(330)));AlertDialog dialog=new AlertDialog.Builder(this).setTitle(channel.name+" · EPG").setView(content).setNegativeButton(tr("Close","إغلاق"),null).create();final List<Programme> programmes=new ArrayList<>();dates.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int position,long id){String selected=dayValues.get(position);list.setAdapter(nativeAdapter(Collections.singletonList(tr("Loading guide…","جارٍ تحميل الدليل…"))));programmes.clear();workers.submit(()->{try{List<Programme> result=client.epg(channel,true,selected);main.post(()->{if(generation!=accountGeneration||destroyed||!dialog.isShowing()||dates.getSelectedItemPosition()!=position)return;programmes.clear();programmes.addAll(result);List<String> labels=new ArrayList<>();java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("HH:mm",Locale.getDefault());long now=System.currentTimeMillis()/1000;for(Programme item:programmes)labels.add(f.format(new Date(item.start*1000))+" – "+f.format(new Date(item.end*1000))+"\n"+(item.archive?"↶ ":item.start<=now&&item.end>now?"▶ ":"")+item.title);if(labels.isEmpty())labels.add(tr("No guide data supplied for this date.","لا توجد بيانات دليل لهذا التاريخ من السيرفر."));list.setAdapter(nativeAdapter(labels));});}catch(Exception e){main.post(()->{if(dialog.isShowing())list.setAdapter(nativeAdapter(Collections.singletonList(tr("Guide unavailable: ","الدليل غير متاح: ")+safe(e))));});}});}});list.setOnItemClickListener((p,v,position,id)->{if(position>=programmes.size())return;Programme selected=programmes.get(position);if(selected.archive){new AlertDialog.Builder(this).setTitle(selected.title).setMessage(selected.description).setPositiveButton(tr("Watch catch-up","مشاهدة الإعادة"),(d,w)->{dialog.dismiss();startCatchup(channel,selected);}).setNegativeButton(tr("Back","رجوع"),null).show();}else if(selected.start<=System.currentTimeMillis()/1000&&selected.end>System.currentTimeMillis()/1000){dialog.dismiss();if(!inPlayer||archivePlaying){if(api.macMode&&channel.cmd.isEmpty())historyPlay("live","item:"+channel.id,true);else startPlayback(channel,"live");}}else new AlertDialog.Builder(this).setTitle(selected.title).setMessage(selected.description.isEmpty()?tr("No recording is available for this programme.","لا يتوفر تسجيل لهذا البرنامج."):selected.description).setPositiveButton(tr("Close","إغلاق"),null).show();});dialog.show();if(!day.isEmpty()){int position=dayValues.indexOf(day);if(position>=0)dates.setSelection(position);}}
- private void loadNowNext(){if(!playingKind.equals("live")||archivePlaying||playing==null)return;Provider client=api;Provider.Item channel=playing;int generation=playGeneration;workers.submit(()->{try{List<Programme> rows=client.epg(channel,false);main.post(()->{if(generation!=playGeneration||!inPlayer)return;int current=Programme.current(rows,System.currentTimeMillis()/1000);String value="";if(current>=0){value=tr("Now: ","الآن: ")+rows.get(current).title;if(current+1<rows.size())value+="   ·   "+tr("Next: ","التالي: ")+rows.get(current+1).title;}programmeText.setText(value);programmeText.setVisibility(value.isEmpty()?View.GONE:View.VISIBLE);});}catch(Exception ignored){}});}
- private void connectionTest(){if(inPlayer&&player!=null){Format video=player.getVideoFormat(),audio=player.getAudioFormat();String text=tr("Current player connection","اتصال المشغل الحالي")+"\n"+tr("Buffer: ","التخزين المؤقت: ")+Math.max(0,player.getBufferedPosition()-player.getCurrentPosition())/1000+" s\n"+(video==null?"":video.width+"×"+video.height+" · "+video.sampleMimeType+"\n")+(audio==null?"":audio.sampleMimeType+"\n")+tr("Using the active playback connection; no second stream is opened.","يُفحص الاتصال الحالي دون فتح بث ثانٍ.");new AlertDialog.Builder(this).setTitle(tr("Connection test","اختبار الاتصال")).setMessage(text).setPositiveButton(tr("Close","إغلاق"),null).show();return;}Provider client=api;if(client==null){Toast.makeText(this,tr("Connect an account first.","اتصل بحساب أولًا."),0).show();return;}Provider.Item sample=inPlayer?playing:null;AlertDialog progress=new AlertDialog.Builder(this).setTitle(tr("Connection test","اختبار الاتصال")).setMessage(tr("Testing login and a stream response…","جارٍ اختبار الدخول واستجابة بث…")).setNegativeButton(tr("Close","إغلاق"),null).create();progress.show();workers.submit(()->{String report;long started=System.currentTimeMillis();try{Provider probe=client;probe.categories("live");long login=System.currentTimeMillis()-started;Provider.Item selected=sample;if(selected==null){List<Provider.Item> channels=probe.items("live","*");for(Provider.Item c:channels)if(!blocked("live",c)){selected=c;break;}}if(selected==null)throw new Exception(tr("No unlocked channel was available to test.","لا توجد قناة مفتوحة متاحة للاختبار."));String kind=sample!=null?playingKind:"live";List<String> links=probe.streams(selected,kind,prefs().getString("format","auto"));List<String> results=new ArrayList<>();for(String link:links){try{HttpURLConnection response=StreamConnection.open(link,probe.playbackHeaders(link),0,1024);try{String type=response.getContentType();try(InputStream in=response.getInputStream()){byte[] b=new byte[1024];int count=in.read(b);if(count<=0)throw new IOException("Empty stream response");if(type!=null&&(type.contains("text/html")||type.contains("application/json")))results.add(formatName(link)+": "+tr("Server returned a web/error response.","السيرفر رجع صفحة ويب أو رسالة خطأ."));else results.add(formatName(link)+": HTTP "+response.getResponseCode()+" · "+(type==null?"stream":type));}}finally{response.disconnect();}}catch(Exception e){results.add(formatName(link)+": "+safe(e));}}report=tr("Account API accessible in ","واجهة الاشتراك متاحة خلال ")+login+" ms\n\n"+android.text.TextUtils.join("\n",results)+"\n\n"+tr("This checks transport response, not video decoding. No passwords or stream URLs are shown.","الاختبار يفحص استجابة الاتصال، ولا يثبت فك ترميز الفيديو. لا تظهر كلمات مرور أو روابط البث.");}catch(Exception e){report=tr("Connection test failed: ","فشل اختبار الاتصال: ")+safe(e);}String finalReport=report;main.post(()->{if(destroyed||!progress.isShowing())return;progress.setMessage(finalReport);});});}
 
- private boolean pipActive(){return Build.VERSION.SDK_INT>=26&&isInPictureInPictureMode();}
- private boolean television(){return (getResources().getConfiguration().uiMode&Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION;}
- private void enterFloating(){if(!inPlayer||player==null)return;if(Build.VERSION.SDK_INT<26||television()||!getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)){Toast.makeText(this,tr("Floating playback is available on supported Android phones and tablets.","النافذة العائمة متاحة على هواتف وتابلت أندرويد المدعومة."),1).show();return;}try{enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(16,9)).build());}catch(Exception e){Toast.makeText(this,tr("Floating playback is disabled or unsupported on this device.","المشاهدة العائمة غير متاحة أو غير مسموحة على الجهاز."),1).show();}}
- @Override public void onUserLeaveHint(){super.onUserLeaveHint();if(inPlayer&&!previewMode&&player!=null&&player.isPlaying()&&prefs().getBoolean("pip",true))enterFloating();}
- @Override public void onPictureInPictureModeChanged(boolean active,Configuration configuration){super.onPictureInPictureModeChanged(active,configuration);hidePlayerControls();if(playerView!=null){playerView.setUseController(!active);playerView.setResizeMode(active?AspectRatioFrameLayout.RESIZE_MODE_FIT:resizeMode());if(active&&player!=null)player.play();}if(active)closeOverlay();else{if(inPlayer)immersivePlayer(true);if(updates!=null)main.post(updates::showPending);}}
- private void startMediaSession(){if(mediaSession!=null)mediaSession.release();mediaSession=new android.media.session.MediaSession(this,"SakanIPTV");mediaSession.setCallback(new android.media.session.MediaSession.Callback(){@Override public void onPlay(){playIntent=true;if(player!=null)player.play();else if(inPlayer)retry();}@Override public void onPause(){playIntent=false;cancelReconnect();if(player!=null)player.pause();}});mediaSession.setMetadata(new android.media.MediaMetadata.Builder().putString(android.media.MediaMetadata.METADATA_KEY_TITLE,playing.name).build());mediaSession.setActive(true);}
- private void mediaState(){if(mediaSession!=null&&player!=null)mediaSession.setPlaybackState(new android.media.session.PlaybackState.Builder().setActions(android.media.session.PlaybackState.ACTION_PLAY|android.media.session.PlaybackState.ACTION_PAUSE|android.media.session.PlaybackState.ACTION_PLAY_PAUSE).setState(player.isPlaying()?android.media.session.PlaybackState.STATE_PLAYING:android.media.session.PlaybackState.STATE_PAUSED,player.getCurrentPosition(),player.isPlaying()?1:0).build());}
- private int errorHttp(Throwable error){for(Throwable t=error;t!=null;t=t.getCause())if(t instanceof StreamConnection.Status)return ((StreamConnection.Status)t).code;return 0;}
- private boolean scheduleReconnect(String reason){long delay=ReconnectPolicy.delay(reconnectAttempt);if(!playIntent||!prefs().getBoolean("smartReconnect",true)||!lastTransient||delay<0)return false;remember();long resume=playingKind.equals("live")?0:Math.max(initialSeek,player==null?0:player.getCurrentPosition());releaseEngine();int generation=playGeneration;int next=++reconnectAttempt;playerState.setText(tr("Reconnecting ","إعادة الاتصال ")+next+"/3 · "+reason);reconnectTask=()->{if(generation!=playGeneration||!inPlayer||destroyed)return;if(archivePlaying&&archivedProgramme!=null){beginCatchup(playing,archivedProgramme,false);}else beginPlayback(playing,playingKind,resume,false);};main.postDelayed(reconnectTask,delay);return true;}
- private void cancelReconnect(){if(reconnectTask!=null)main.removeCallbacks(reconnectTask);reconnectTask=null;if(stallTask!=null)main.removeCallbacks(stallTask);stallTask=null;if(stableTask!=null)main.removeCallbacks(stableTask);stableTask=null;}
- private void openAttempt(){if(playingKind.equals("live")){openResolvedAttempt(null);return;}releaseEngine();if(!inPlayer||attempt>=urls.size())return;if(streamLoading!=null)streamLoading.setVisibility(View.VISIBLE);Provider client=api;String url=urls.get(attempt);int generation=playGeneration,index=attempt;playerState.setText(tr("Checking media response…","جارٍ فحص استجابة الفيديو…"));workers.submit(()->{try{String mime=PlaybackProbe.inspect(url,client.playbackHeaders(url));main.post(()->{if(generation==playGeneration&&index==attempt&&inPlayer&&!destroyed)openResolvedAttempt(mime);});}catch(Exception e){main.post(()->{if(generation!=playGeneration||index!=attempt||!inPlayer||destroyed)return;if(streamLoading!=null)streamLoading.setVisibility(View.GONE);lastTransient=!(e instanceof PlaybackProbe.NotVideo)&&ReconnectPolicy.transientHttp(e instanceof StreamConnection.Status?((StreamConnection.Status)e).code:0);failed(e instanceof PlaybackProbe.NotVideo?tr("The provider returned a web/error page instead of video. Check the subscription or ask the provider about this title.","المزوّد رجع صفحة ويب أو خطأ بدل الفيديو. راجع الاشتراك أو تواصل مع المزوّد بخصوص هذا العنوان."):safe(e));});}});}
- private void openResolvedAttempt(String detectedMime){
-  releaseEngine();if(!inPlayer||attempt>=urls.size())return;if(streamLoading!=null)streamLoading.setVisibility(View.GONE);String url=urls.get(attempt);int current=playGeneration;int thisAttempt=attempt;seekApplied=false;playerReady=false;
-  playerState.setText(l("جارٍ الاتصال · ")+formatName(url)+l(" · محاولة ")+(attempt+1)+" / "+urls.size());
-  DefaultExtractorsFactory extractors=new DefaultExtractorsFactory().setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES|DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
-  DefaultMediaSourceFactory sources=new DefaultMediaSourceFactory(()->new StreamDataSource(api),extractors);
-  BufferProfile buffering=BufferProfile.of(prefs().getString("bufferProfile","balanced"));
-  DefaultLoadControl loadControl=new DefaultLoadControl.Builder().setBufferDurationsMs(buffering.minimum,buffering.maximum,buffering.start,buffering.rebuffer).setTargetBufferBytes(64*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build();
-  player=new ExoPlayer.Builder(this,new DefaultRenderersFactory(this).setEnableDecoderFallback(true)).setLoadControl(loadControl).setMediaSourceFactory(sources).build();playerView.setPlayer(player);player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);
-  player.addListener(new Player.Listener(){
-   @Override public void onPlaybackStateChanged(int state){if(current!=playGeneration||thisAttempt!=attempt)return;if(state==Player.STATE_READY){clearWatchdog();if(stallTask!=null)main.removeCallbacks(stallTask);playerReady=true;if(playingKind.equals("live")&&!archivePlaying)channelRecall.ready(key("live",playing));if(!seekApplied){seekApplied=true;if(initialSeek>0&&!playingKind.equals("live")&&player.isCurrentMediaItemSeekable()){long duration=player.getDuration();if(duration<=0||initialSeek<duration-10000)player.seekTo(initialSeek);}loadNowNext();}remember();if(previewMode)historyChanged();mediaState();playerState.setText(formatName(url)+" • "+(archivePlaying?tr("Catch-up","إعادة"):playingKind.equals("live")?tr("Live stream","بث مباشر"):tr("Playback","تشغيل")));if(stableTask!=null)main.removeCallbacks(stableTask);stableTask=()->{if(current==playGeneration&&inPlayer)reconnectAttempt=0;};main.postDelayed(stableTask,60000);}
-    else if(state==Player.STATE_BUFFERING&&playerReady&&player.getPlayWhenReady()){if(stallTask!=null)main.removeCallbacks(stallTask);stallTask=()->{if(current==playGeneration&&inPlayer&&player!=null&&player.getPlaybackState()==Player.STATE_BUFFERING&&player.getPlayWhenReady()){lastTransient=true;failed(tr("Stream stalled","توقف وصول البث"));}};main.postDelayed(stallTask,20000);}
-    else if(state==Player.STATE_ENDED){if(playingKind.equals("live")&&!archivePlaying){lastTransient=true;failed(tr("Live stream ended unexpectedly","البث المباشر توقف بشكل غير متوقع"));}else{remember();historyChanged();}}
-   }
-   @Override public void onPlayWhenReadyChanged(boolean value,int reason){if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)playIntent=value;}
-   @Override public void onIsPlayingChanged(boolean value){mediaState();}
-   @Override public void onPlayerError(PlaybackException error){if(current!=playGeneration||thisAttempt!=attempt||!inPlayer)return;lastTransient=error.errorCode>=2000&&error.errorCode<3000&&ReconnectPolicy.transientHttp(errorHttp(error));failed(diagnose(error));}
-  });
-  MediaItem.Builder media=new MediaItem.Builder().setUri(url);String mime=detectedMime==null?Provider.mime(url):detectedMime;if(mime!=null)media.setMimeType(mime);player.setMediaItem(media.build());player.prepare();showPlayerControls();if(playIntent&&(foreground||pipActive()))player.play();
-  watchdog=()->{if(inPlayer&&current==playGeneration&&thisAttempt==attempt&&player!=null&&player.getPlaybackState()!=Player.STATE_READY&&player.getPlayWhenReady()){lastTransient=true;failed(l("انتهت مهلة بدء البث · TIMEOUT"));}};main.postDelayed(watchdog,22000);
- }
- private String formatName(String url){String mime=Provider.mime(url);return mime==null?(playingKind.equals("live")?l("MPEG-TS / مباشر"):l("فيديو")):mime.contains("mpegURL")?"HLS":"DASH";}
- private void failed(String reason){remember();clearWatchdog();if(stableTask!=null)main.removeCallbacks(stableTask);if(stallTask!=null)main.removeCallbacks(stallTask);failures.add(formatName(urls.get(attempt))+": "+reason);if(attempt+1<urls.size()){attempt++;openAttempt();return;}if(scheduleReconnect(reason))return;releaseEngine();if(pipActive()){playerState.setText(reason);return;}if(showingFailure||isFinishing())return;showingFailure=true;playerState.setText(l("تعذر بدء البث"));String message=reason+"\n\n"+android.text.TextUtils.join("\n",failures)+l("\n\nلم نتمكن من تشغيل الصيغ المتاحة. جرّب قناة أخرى؛ لو تكرر نفس الكود ابعت صورة الرسالة.");new AlertDialog.Builder(this).setTitle(l("تشخيص التشغيل")).setMessage(message).setPositiveButton(l("إعادة الاتصال"),(d,w)->{showingFailure=false;retry();}).setNeutralButton(l("الصيغة"),(d,w)->{showingFailure=false;chooseFormat();}).setNegativeButton(l("رجوع"),(d,w)->{showingFailure=false;stopPlayer();}).setOnCancelListener(d->{showingFailure=false;stopPlayer();}).show();}
- private String diagnose(PlaybackException e){int status=0;for(Throwable t=e;t!=null;t=t.getCause())if(t instanceof StreamConnection.Status){status=((StreamConnection.Status)t).code;break;}String code=e.getErrorCodeName();for(Throwable t=e;t!=null;t=t.getCause()){if(t instanceof java.net.UnknownHostException)return l("تعذر العثور على عنوان سيرفر البث · DNS · ")+code;if(t instanceof java.net.SocketTimeoutException)return l("السيرفر لم يرسل بيانات في المهلة المحددة · TIMEOUT · ")+code;if(t instanceof javax.net.ssl.SSLException)return l(ConnectionDiagnostics.tls(e))+" · TLS · "+code;}if(status!=0){String message=l(ConnectionDiagnostics.http(status));return message+" · HTTP "+status+" · "+code;}if(e.errorCode>=4000&&e.errorCode<6000)return l("ترميز الصوت أو الفيديو تعذر تشغيله على الجهاز · ")+code;if(e.errorCode==PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED||e.errorCode==PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)return l("رد السيرفر ليس صيغة فيديو مدعومة أو البث غير صالح · ")+code;if(e.errorCode==PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)return l("مهلة الاتصال انتهت · ")+code;if(e.errorCode==PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)return l("تعذر الاتصال بعنوان البث · ")+code;return l("تعذر قراءة أو تشغيل البث · ")+code;}
- private void retry(){if(archivePlaying&&archivedProgramme!=null){startCatchup(playing,archivedProgramme);return;}Provider.Item item=playing;String kind=playingKind;if(api!=null&&api.macMode){Provider client=api;int g=playGeneration;playerState.setText(l("تجديد جلسة MAC…"));workers.submit(()->{try{client.login();main.post(()->{if(g==playGeneration&&inPlayer)startPlayback(item,kind);});}catch(Exception e){main.post(()->{if(g==playGeneration&&inPlayer)new AlertDialog.Builder(this).setMessage(safe(e)).setPositiveButton(l("رجوع"),(d,w)->stopPlayer()).show();});}});}else startPlayback(item,kind);}
- private void chooseFormat(){if(archivePlaying){Toast.makeText(this,tr("Catch-up format is supplied by your provider.","صيغة الإعادة يحددها مزود الخدمة."),1).show();return;}new AlertDialog.Builder(this).setTitle(l("صيغة البث المفضلة")).setItems(new String[]{l("تلقائي · HLS ثم TS"),l("HLS أولًا"),l("MPEG-TS أولًا")},(d,w)->{prefs().edit().putString("format",new String[]{"auto","hls","ts"}[w]).apply();retry();}).show();}
- private CatalogLayout layout(String kind){return new CatalogLayout(getSharedPreferences("library_layout",0).getString(accountKey()+":"+kind,"{}"));}
- private void saveLayout(String kind,CatalogLayout value){getSharedPreferences("library_layout",0).edit().putString(accountKey()+":"+kind,value.toString()).apply();emit("libraryReset",new JSONObject());historyChanged();favoriteChannelsChanged();}
- private boolean hidden(String kind,Provider.Item item){return hidden(layout(kind),item);}
- private boolean hidden(CatalogLayout value,Provider.Item item){return value.hidden(true,item.category)||value.hidden(false,(item.folder?"folder:":"item:")+item.id);}
- private List<Provider.Item> arrange(String kind,List<Provider.Item> items){LinkedHashMap<String,Provider.Item> mapped=new LinkedHashMap<>();for(Provider.Item i:items)mapped.put((i.folder?"folder:":"item:")+i.id,i);List<Provider.Item> out=new ArrayList<>();for(String id:layout(kind).ordered(false,mapped.keySet()))out.add(mapped.get(id));return out;}
- private interface ChannelsReady{void run(List<Provider.Item> channels);}
- private void ensureLiveChannels(ChannelsReady ready){if(!inPlayer||!playingKind.equals("live")||api==null)return;if(cache.containsKey("live:*")){ready.run(visibleChannels());return;}if(loadingLiveChannels)return;loadingLiveChannels=true;Provider client=api;int accountId=accountGeneration,playId=playGeneration;Toast.makeText(this,tr("Loading channels…","جارٍ تحميل القنوات…"),0).show();workers.submit(()->{try{List<Provider.Item> list=client.items("live","*");main.post(()->{if(accountId!=accountGeneration||destroyed)return;loadingLiveChannels=false;cache.put("live:*",list);for(Provider.Item item:list)store.put(key("live",item),item);if(inPlayer&&playId==playGeneration&&playingKind.equals("live"))ready.run(visibleChannels());});}catch(Exception e){main.post(()->{if(accountId!=accountGeneration||destroyed)return;loadingLiveChannels=false;Toast.makeText(this,safe(e),1).show();});}});}
- private void switchChannel(int direction){ensureLiveChannels(live->{List<String> ids=new ArrayList<>();for(Provider.Item item:live)ids.add(item.id);int at=ChannelNavigator.adjacent(ids,playing==null?"":playing.id,direction);if(at<0){Toast.makeText(this,tr("No visible unlocked channels are available.","لا توجد قنوات ظاهرة ومفتوحة متاحة."),0).show();return;}Provider.Item next=live.get(at);if(playing==null||!next.id.equals(playing.id)||archivePlaying){closeOverlay();startPlayback(next,"live");}});}
- private List<Provider.Item> visibleChannels(){List<Provider.Item> source=cache.get("live:*");List<Provider.Item> out=new ArrayList<>();if(source!=null){CatalogLayout value=layout("live");for(Provider.Item i:arrange("live",source))if(!hidden(value,i)&&!blocked("live",i))out.add(i);}return out;}
- private void previousChannel(){Provider.Item item=store.get(channelRecall.previous());if(item==null||hidden("live",item)){Toast.makeText(this,tr("No previous visible channel yet. Play two channels first.","لا توجد قناة سابقة ظاهرة. شغّل قناتين أولًا."),1).show();return;}startPlayback(item,"live");}
- private void chooseBuffer(){String[] ids={"fast","balanced","stable"};int selected=Arrays.asList(ids).indexOf(BufferProfile.of(prefs().getString("bufferProfile","balanced")).id);new AlertDialog.Builder(this).setTitle(tr("Buffering · applies to the next stream","التخزين المؤقت · يُطبق على البث التالي")).setSingleChoiceItems(new String[]{tr("Fast · shorter wait","سريع · انتظار أقل"),tr("Balanced · recommended","متوازن · موصى به"),tr("Stable · longer buffer and wait","ثبات · تخزين وانتظار أطول")},selected,(d,w)->{prefs().edit().putString("bufferProfile",ids[w]).apply();state();d.dismiss();}).setNegativeButton(tr("Close","إغلاق"),null).show();}
- private void chooseTrack(int type){final ExoPlayer engine=player;if(engine==null)return;List<String> labels=new ArrayList<>();List<Tracks.Group> groups=new ArrayList<>();List<Integer> indices=new ArrayList<>();labels.add(tr("Automatic","تلقائي"));if(type==C.TRACK_TYPE_TEXT)labels.add(tr("Off","إيقاف"));int base=labels.size(),selected=engine.getTrackSelectionParameters().disabledTrackTypes.contains(type)?1:0;boolean hasOverride=false;for(TrackSelectionOverride override:engine.getTrackSelectionParameters().overrides.values())if(override.getType()==type)hasOverride=true;
-  for(Tracks.Group group:engine.getCurrentTracks().getGroups())if(group.getType()==type)for(int i=0;i<group.length;i++)if(group.isTrackSupported(i)){Format f=group.getTrackFormat(i);String language=f.language==null||f.language.equals("und")?tr("Unknown language","لغة غير محددة"):new Locale(f.language).getDisplayLanguage(new Locale(language()));String name=(f.label==null||f.label.isEmpty()?language:f.label+" · "+language);if(f.channelCount>0)name+=" · "+f.channelCount+tr(" ch"," قنوات");if(f.sampleMimeType!=null)name+=" · "+f.sampleMimeType;name+=" · "+(groups.size()+1);labels.add(name);groups.add(group);indices.add(i);if(hasOverride&&group.isTrackSelected(i))selected=labels.size()-1;}
-  if(groups.isEmpty()){new AlertDialog.Builder(this).setTitle(type==C.TRACK_TYPE_AUDIO?tr("Audio track","المسار الصوتي"):tr("Subtitles","الترجمة")).setMessage(tr("No supported tracks were supplied yet. Try again after playback starts. Available languages depend on the stream.","لم تصل مسارات مدعومة حتى الآن. جرّب بعد بدء التشغيل. اللغات المتاحة يحددها البث.")).setPositiveButton(tr("Close","إغلاق"),null).show();return;}
-  new AlertDialog.Builder(this).setTitle(type==C.TRACK_TYPE_AUDIO?tr("Audio track","المسار الصوتي"):tr("Subtitles","الترجمة")).setSingleChoiceItems(labels.toArray(new String[0]),selected,(d,w)->{if(player!=engine){d.dismiss();return;}TrackSelectionParameters.Builder parameters=engine.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type,type==C.TRACK_TYPE_TEXT&&w==1);if(w>=base){Tracks.Group group=groups.get(w-base);boolean present=false;for(Tracks.Group now:engine.getCurrentTracks().getGroups())if(now.getMediaTrackGroup().equals(group.getMediaTrackGroup()))present=true;if(!present){d.dismiss();chooseTrack(type);return;}parameters.addOverride(new TrackSelectionOverride(group.getMediaTrackGroup(),indices.get(w-base)));}engine.setTrackSelectionParameters(parameters.build());d.dismiss();}).setNegativeButton(tr("Cancel","إلغاء"),null).show();
- }
- private void organizeMenu(){if(api==null){Toast.makeText(this,tr("Connect an account first.","اتصل بحساب أولًا."),0).show();return;}new AlertDialog.Builder(this).setTitle(tr("Organize channels and categories","ترتيب القنوات والباقات")).setItems(new String[]{tr("Live TV","البث المباشر"),tr("Movies","الأفلام"),tr("Series","المسلسلات")},(d,w)->{String kind=new String[]{"live","vod","series"}[w];if(kind.equals("series")&&api.macMode){Toast.makeText(this,l("المسلسلات متاحة حاليًا لحسابات Xtream"),1).show();return;}new AlertDialog.Builder(this).setTitle(tr("Organize","ترتيب")).setItems(new String[]{tr("Categories","الباقات"),kind.equals("live")?tr("Channels","القنوات"):tr("Titles","العناوين")},(dialog,n)->loadLayoutEditor(kind,n==0)).show();}).setNegativeButton(tr("Close","إغلاق"),null).show();}
- private void loadLayoutEditor(String kind,boolean categories){Provider client=api;int generation=accountGeneration;AlertDialog progress=new AlertDialog.Builder(this).setMessage(tr("Loading your library…","جارٍ تحميل مكتبتك…")).setNegativeButton(tr("Cancel","إلغاء"),null).create();progress.show();workers.submit(()->{try{LinkedHashMap<String,String> rows=new LinkedHashMap<>();if(categories){rows.putAll(client.categories(kind));rows.remove("*");}else{List<Provider.Item> items=cache.get(kind+":*");if(items==null)items=client.items(kind,"*");for(Provider.Item item:items)rows.put((item.folder?"folder:":"item:")+item.id,item.name);}main.post(()->{if(generation!=accountGeneration||destroyed||!progress.isShowing())return;progress.dismiss();editLayout(kind,categories,rows,generation);});}catch(Exception e){main.post(()->{if(progress.isShowing()){progress.dismiss();Toast.makeText(this,safe(e),1).show();}});}});}
- private void editLayout(String kind,boolean categories,LinkedHashMap<String,String> names,int generation){CatalogLayout value=layout(kind);LinearLayout content=new LinearLayout(this);content.setOrientation(1);content.setPadding(dp(10),dp(6),dp(10),dp(6));EditText query=new EditText(this);query.setSingleLine(true);query.setHint(tr("Search · tap a row to move or hide","بحث · اضغط على عنصر لنقله أو إخفائه"));content.addView(query);TextView hint=new TextView(this);hint.setText(tr("Hidden entries stay here so you can show them again. Changes save immediately.","العناصر المخفية تبقى هنا لإظهارها مجددًا. التغييرات تُحفظ فورًا."));hint.setTextColor(Color.LTGRAY);content.addView(hint);ListView list=new ListView(this);content.addView(list,new LinearLayout.LayoutParams(-1,dp(300)));List<String> visible=new ArrayList<>();Runnable refresh=()->{visible.clear();List<String> labels=new ArrayList<>();String q=query.getText().toString().toLowerCase(Locale.ROOT);for(String id:value.ordered(categories,names.keySet()))if(names.get(id).toLowerCase(Locale.ROOT).contains(q)){visible.add(id);labels.add((value.hidden(categories,id)?tr("[Hidden] ","[مخفي] "):"")+names.get(id));}list.setAdapter(nativeAdapter(labels));};Runnable save=()->{if(generation==accountGeneration){saveLayout(kind,value);refresh.run();}};
-  AlertDialog editor=new AlertDialog.Builder(this).setTitle(categories?tr("Organize categories","ترتيب الباقات"):tr("Organize titles / channels","ترتيب العناوين / القنوات")).setView(content).setPositiveButton(tr("Done","تم"),null).setNeutralButton(tr("Reset","استعادة الافتراضي"),null).create();query.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int n){}public void afterTextChanged(android.text.Editable e){}public void onTextChanged(CharSequence s,int a,int b,int c){refresh.run();}});list.setOnItemClickListener((p,v,n,rowId)->{if(n>=visible.size()||generation!=accountGeneration)return;String id=visible.get(n);new AlertDialog.Builder(this).setTitle(names.get(id)).setItems(new String[]{value.hidden(categories,id)?tr("Show","إظهار"):tr("Hide","إخفاء"),tr("Move up","نقل لأعلى"),tr("Move down","نقل لأسفل"),tr("Move to top","نقل للبداية")},(d,action)->{if(generation!=accountGeneration)return;if(action==0)value.hide(categories,id,!value.hidden(categories,id));else{List<String> ordered=value.ordered(categories,names.keySet());int at=ordered.indexOf(id);if(action==1&&at>0)value.move(categories,id,ordered.get(at-1),names.keySet());else if(action==2&&at<ordered.size()-1)value.move(categories,id,at+2<ordered.size()?ordered.get(at+2):null,names.keySet());else if(action==3&&!ordered.isEmpty())value.move(categories,id,ordered.get(0),names.keySet());}save.run();}).show();});editor.setOnShowListener(d->editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->new AlertDialog.Builder(this).setMessage(tr("Restore provider order and show all entries in this list?","استعادة ترتيب المزوّد وإظهار كل عناصر هذه القائمة؟")).setPositiveButton(tr("Reset","استعادة الافتراضي"),(confirm,w)->{value.reset(categories);save.run();}).setNegativeButton(tr("Cancel","إلغاء"),null).show()));editor.show();refresh.run();
- }
+  private String deviceMode() {
+    String value = prefs().getString("deviceMode", "");
+    return value.equals("mobile") || value.equals("tv") ? value : "";
+  }
 
- private void clearWatchdog(){if(watchdog!=null)main.removeCallbacks(watchdog);watchdog=null;}
- private void releaseEngine(){clearWatchdog();if(playerView!=null)playerView.setPlayer(null);if(player!=null){player.release();player=null;}playerReady=false;}
- private void release(){main.removeCallbacks(hideControlsTask);consumeRevealKey=false;cancelReconnect();main.removeCallbacks(progressTick);releaseEngine();if(mediaSession!=null){mediaSession.release();mediaSession=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);detachPreviewStage();}
- private void stopPlayer(){remember();playGeneration++;release();inPlayer=false;immersivePlayer(false);showingFailure=false;setRequestedOrientation(previousOrientation);if(webHost.getParent()==null)setContentView(webHost);previewMode=false;previewEligible=false;web.requestFocus();emit("previewClosed",new JSONObject());emit("playbackClosed",new JSONObject());historyChanged();}
- @Override public void onBackPressed(){if(inPlayer){switch(PlaybackNavigation.back(playerOverlay!=null,controlsVisible())){case CLOSE_OVERLAY:closeOverlay();hidePlayerControls();return;case HIDE_CONTROLS:hidePlayerControls();return;default:if(!previewMode&&previewEligible&&playingKind.equals("live")&&!archivePlaying)shrinkPreview();else stopPlayer();return;}}web.evaluateJavascript("window.onNativeBack&&window.onNativeBack()",value->{if("false".equals(value))new AlertDialog.Builder(this).setMessage(l("إغلاق Sakan IPTV؟")).setPositiveButton(l("إغلاق"),(d,w)->finish()).setNegativeButton(l("رجوع"),null).show();});}
- private boolean videoHasFocus(){View focus=getCurrentFocus();while(focus!=null){if(focus==playerView)return true;android.view.ViewParent parent=focus.getParent();focus=parent instanceof View?(View)parent:null;}return false;}
- @Override public boolean dispatchKeyEvent(KeyEvent event){int code=event.getKeyCode();if(inPlayer&&code==KeyEvent.KEYCODE_BACK){if(event.getAction()==KeyEvent.ACTION_UP&&!event.isCanceled())onBackPressed();return true;}if(inPlayer&&consumeRevealKey&&(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT)){if(event.getAction()==KeyEvent.ACTION_UP)consumeRevealKey=false;return true;}if(inPlayer&&!previewMode&&playerOverlay==null&&playerView!=null){if(controlsVisible()){if(event.getAction()==KeyEvent.ACTION_DOWN)showPlayerControls();}else if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0&&(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT)){consumeRevealKey=true;showPlayerControls();return true;}if(playingKind.equals("live")&&!controlsVisible()&&videoHasFocus()&&(code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN)){if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)switchChannel(code==KeyEvent.KEYCODE_DPAD_UP?1:-1);return true;}}return super.dispatchKeyEvent(event);}
- @Override public boolean dispatchTouchEvent(MotionEvent event){if(inPlayer&&event.getActionMasked()==MotionEvent.ACTION_DOWN&&controlsVisible())showPlayerControls();return super.dispatchTouchEvent(event);}
- @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus&&inPlayer&&!previewMode&&!pipActive()){immersivePlayer(true);if(controlsVisible())scheduleControlsHide();}}
- @Override public boolean onKeyDown(int code,KeyEvent event){if(inPlayer){if(playingKind.equals("live")&&(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN||code==KeyEvent.KEYCODE_MEDIA_NEXT||code==KeyEvent.KEYCODE_MEDIA_PREVIOUS)){if(event.getRepeatCount()==0)switchChannel(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_MEDIA_NEXT?1:-1);return true;}if(code==KeyEvent.KEYCODE_LAST_CHANNEL&&playingKind.equals("live")){if(event.getRepeatCount()==0)previousChannel();return true;}if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE&&player!=null){if(player.isPlaying())player.pause();else player.play();return true;}}return super.onKeyDown(code,event);}
- @Override protected void onStart(){super.onStart();foreground=true;if(updates!=null)updates.opened();}
- @Override protected void onResume(){super.onResume();if(updates!=null)updates.resume();}
- @Override protected void onStop(){remember();foreground=false;if(inPlayer)hidePlayerControls();super.onStop();if(player!=null)player.pause();}
- @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);}
- @Override protected void onDestroy(){if(updates!=null)updates.close();remember();destroyed=true;accountGeneration++;playGeneration++;release();workers.shutdownNow();if(web!=null){web.removeJavascriptInterface("Sakan");web.destroy();}super.onDestroy();}
+  private void applyDeviceMode() {
+    if (!deviceMode().isEmpty()) {
+      if (inPlayer) previousOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+      else setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    }
+  }
+
+  private String language() {
+    return AppLanguage.language(prefs().getString("language", "en"));
+  }
+
+  private String l(String value) {
+    return strings == null ? value : strings.text(value, language());
+  }
+
+  @SuppressWarnings("deprecation")
+  private void applyNativeLocale() {
+    java.util.Locale locale = new java.util.Locale(language());
+    java.util.Locale.setDefault(locale);
+    Configuration config = new Configuration(getResources().getConfiguration());
+    config.setLocale(locale);
+    config.setLayoutDirection(locale);
+    getResources().updateConfiguration(config, getResources().getDisplayMetrics());
+  }
+
+  private void rotatePlayback() {
+    if (!inPlayer) return;
+    boolean landscape =
+        getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    setRequestedOrientation(
+        landscape
+            ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+  }
+
+  private int dp(float n) {
+    return (int) (getResources().getDisplayMetrics().density * n + .5f);
+  }
+
+  @Override
+  public void onCreate(Bundle state) {
+    super.onCreate(state);
+    applyNativeLocale();
+    applyDeviceMode();
+    try (java.io.InputStream in = getAssets().open("i18n.json");
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+      byte[] buf = new byte[4096];
+      int count;
+      while ((count = in.read(buf)) != -1) out.write(buf, 0, count);
+      strings = new AppLanguage(out.toString("UTF-8"));
+    } catch (Exception ignored) {
+    }
+    getWindow().setStatusBarColor(Color.rgb(226, 232, 241));
+    getWindow().setNavigationBarColor(Color.rgb(226, 232, 241));
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    try {
+      accounts = new JSONArray(Vault.load(this));
+    } catch (Exception e) {
+      Toast.makeText(this, l("تعذر قراءة الحسابات؛ أضف حسابك مرة أخرى"), 1).show();
+    }
+    updates = new AppUpdates(this, () -> foreground && !pipActive());
+    parental =
+        new ParentalControls(
+            this,
+            () -> {
+              state();
+              emit("libraryReset", new JSONObject());
+              historyChanged();
+              favoriteChannelsChanged();
+            });
+    createWeb();
+  }
+
+  @SuppressWarnings("deprecation")
+  private void createWeb() {
+    web = new WebView(this);
+    web.setBackgroundColor(Color.rgb(226, 232, 241));
+    WebSettings s = web.getSettings();
+    s.setJavaScriptEnabled(true);
+    s.setDomStorageEnabled(false);
+    s.setAllowFileAccess(false);
+    s.setAllowContentAccess(false);
+    s.setAllowFileAccessFromFileURLs(false);
+    s.setAllowUniversalAccessFromFileURLs(false);
+    s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+    s.setSupportMultipleWindows(false);
+    s.setTextZoom(100);
+    s.setMediaPlaybackRequiresUserGesture(true);
+    web.addJavascriptInterface(new Bridge(), "Sakan");
+    web.setWebViewClient(
+        new WebViewClient() {
+          @Override
+          public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+            return !r.getUrl().toString().equals("https://sakan.local/index.html");
+          }
+
+          @Override
+          public boolean shouldOverrideUrlLoading(WebView v, String url) {
+            return !url.equals("https://sakan.local/index.html");
+          }
+
+          @Override
+          public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+            UriParts uri = new UriParts(r.getUrl().toString());
+            if (uri.local) {
+              try {
+                String file = uri.path;
+                if (file.isEmpty() || file.equals("/")) file = "/index.html";
+                if (file.contains("..")) return denied();
+                String type =
+                    file.endsWith(".ttf")
+                        ? "font/ttf"
+                        : file.endsWith(".txt")
+                            ? "text/plain"
+                            : file.endsWith(".css")
+                                ? "text/css"
+                                : file.endsWith(".js")
+                                    ? "application/javascript"
+                                    : file.endsWith(".webp")
+                                        ? "image/webp"
+                                        : file.endsWith(".png")
+                                            ? "image/png"
+                                            : file.endsWith(".jpg") ? "image/jpeg" : "text/html";
+                return new WebResourceResponse(type, "UTF-8", getAssets().open(file.substring(1)));
+              } catch (Exception e) {
+                return denied();
+              }
+            }
+            if (!r.isForMainFrame()
+                && "GET".equals(r.getMethod())
+                && artwork.contains(r.getUrl().toString())) return null;
+            return denied();
+          }
+
+          private WebResourceResponse denied() {
+            return new WebResourceResponse(
+                "text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+          }
+        });
+    web.setWebChromeClient(new WebChromeClient());
+    webHost = new FrameLayout(this);
+    webHost.setOnApplyWindowInsetsListener(
+        (view, insets) -> {
+          view.setPadding(
+              0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
+          return insets;
+        });
+    webHost.addView(web, new FrameLayout.LayoutParams(-1, -1));
+    setContentView(webHost);
+    web.loadUrl("https://sakan.local/index.html");
+  }
+
+  private static final class UriParts {
+    final boolean local;
+    final String path;
+
+    UriParts(String s) {
+      java.net.URI u = java.net.URI.create(s);
+      local = "https".equals(u.getScheme()) && "sakan.local".equals(u.getHost());
+      path = u.getPath();
+    }
+  }
+
+  private JSONObject object(String value) throws Exception {
+    return new JSONObject(value);
+  }
+
+  private void emit(String type, JSONObject value) {
+    main.post(
+        () -> {
+          if (destroyed || web == null) return;
+          try {
+            JSONObject event = new JSONObject().put("type", type).put("data", value);
+            web.evaluateJavascript(
+                "window.NativeEvents&&window.NativeEvents("
+                    + JSONObject.quote(event.toString())
+                    + ")",
+                null);
+          } catch (Exception ignored) {
+          }
+        });
+  }
+
+  private JSONObject json(String key, Object value) {
+    try {
+      return new JSONObject().put(key, value);
+    } catch (Exception e) {
+      return new JSONObject();
+    }
+  }
+
+  private String safe(Exception e) {
+    if (ConnectionDiagnostics.ssl(e) || ConnectionDiagnostics.plaintextTls(e))
+      return l(ConnectionDiagnostics.tls(e));
+    String m = e.getMessage();
+    if (e instanceof SocketTimeoutException)
+      return l("انتهت مهلة الاتصال بالسيرفر. جرّب مرة أخرى.");
+    if (e instanceof UnknownHostException)
+      return l("تعذر العثور على السيرفر. راجع الرابط والإنترنت.");
+    if (m == null) return l("تعذر إكمال الاتصال");
+    if (e instanceof org.json.JSONException)
+      return tr("The server did not return valid JSON data.", "السيرفر لم يرجع بيانات JSON صالحة.");
+    return DiagnosticText.redact(l(m));
+  }
+
+  private void error(String message, String request) {
+    JSONObject j = json("message", message);
+    try {
+      j.put("request", request);
+    } catch (Exception ignored) {
+    }
+    emit("error", j);
+  }
+
+  private JSONObject find(String key) {
+    for (int i = 0; i < accounts.length(); i++) {
+      JSONObject p = accounts.optJSONObject(i);
+      if (p != null && p.optString("key").equals(key)) return p;
+    }
+    return null;
+  }
+
+  private void state() {
+    try {
+      JSONArray a = new JSONArray();
+      for (int i = 0; i < accounts.length(); i++) {
+        JSONObject p = accounts.getJSONObject(i);
+        a.put(
+            new JSONObject()
+                .put("key", p.optString("key"))
+                .put("name", p.optString("name"))
+                .put("mode", p.optString("mode")));
+      }
+      emit(
+          "state",
+          new JSONObject()
+              .put("deviceMode", deviceMode())
+              .put("suggestedDeviceMode", television() ? "tv" : "mobile")
+              .put("accounts", a)
+              .put("selected", prefs().getString("selected", ""))
+              .put("format", prefs().getString("format", "auto"))
+              .put("agent", prefs().getString("agent", "vlc"))
+              .put("updateRepository", updates.repository())
+              .put("automaticUpdates", updates.automatic())
+              .put("version", "1.16.0")
+              .put(
+                  "bufferProfile",
+                  BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
+              .put("lockedKinds", new JSONArray(parental.kinds()))
+              .put("parentalEnabled", parental.enabled())
+              .put("parentalUnlocked", parental.unlocked())
+              .put("openLastChannel", prefs().getBoolean("openLastChannel", false))
+              .put("smartReconnect", prefs().getBoolean("smartReconnect", true))
+              .put("pip", prefs().getBoolean("pip", true))
+              .put("language", language())
+              .put("theme", prefs().getString("theme", "light"))
+              .put("fontSize", prefs().getString("fontSize", "normal")));
+    } catch (Exception e) {
+      error(safe(e), "");
+    }
+  }
+
+  private void persist() throws Exception {
+    Vault.save(this, accounts.toString());
+  }
+
+  private String key(String kind, Provider.Item item) {
+    return kind + ":" + (item.folder ? "folder:" : "item:") + item.id;
+  }
+
+  private boolean favorite(String kind, Provider.Item item) {
+    return getSharedPreferences("favorites", 0)
+        .getBoolean(
+            account.optString("key") + ":" + key(kind, item),
+            getSharedPreferences("favorites", 0)
+                .getBoolean(account.optString("key") + ":" + kind + ":" + item.id, false));
+  }
+
+  private void sendItems(
+      String event,
+      String request,
+      String kind,
+      List<Provider.Item> list,
+      LinkedHashMap<String, String> categories,
+      int generation)
+      throws Exception {
+    if (generation != accountGeneration) return;
+    CatalogLayout currentLayout = layout(kind);
+    List<Provider.Item> allowed = new ArrayList<>();
+    for (Provider.Item i : list) if (!blocked(kind, i) && !hidden(currentLayout, i)) allowed.add(i);
+    list = arrange(kind, allowed);
+    JSONObject start =
+        new JSONObject().put("request", request).put("kind", kind).put("count", list.size());
+    JSONArray c = new JSONArray();
+    if (categories != null) {
+      CatalogLayout layout = layout(kind);
+      if (categories.containsKey("*"))
+        c.put(new JSONObject().put("id", "*").put("name", categories.get("*")));
+      for (String id : layout.ordered(true, categories.keySet()))
+        if (!id.equals("*") && !layout.hidden(true, id))
+          c.put(new JSONObject().put("id", id).put("name", categories.get(id)));
+    }
+    start.put("categories", c);
+    emit(event + "Start", start);
+    JSONArray batch = new JSONArray();
+    for (int i = 0; i < list.size(); i++) {
+      if (generation != accountGeneration) return;
+      Provider.Item item = list.get(i);
+      registerArtwork(item);
+      store.put(key(kind, item), item);
+      batch.put(item.json(kind, favorite(kind, item)));
+      if (batch.length() == 100 || i == list.size() - 1) {
+        emit(
+            event + "Chunk",
+            new JSONObject().put("request", request).put("kind", kind).put("items", batch));
+        batch = new JSONArray();
+      }
+    }
+    emit(event + "End", json("request", request).put("kind", kind));
+    main.post(
+        () -> {
+          if (generation == accountGeneration) favoriteItemsChanged(kind);
+        });
+  }
+
+  private void connect(JSONObject p, boolean save) {
+    channelRecall.clear();
+    loadingLiveChannels = false;
+    subscriptionRefreshing = false;
+    artwork.clear();
+    catalogEpoch.clear();
+    accountGeneration++;
+    int generation = accountGeneration;
+    api = null;
+    account = null;
+    cache.clear();
+    store.clear();
+    workers.submit(
+        () -> {
+          try {
+            JSONObject copy = new JSONObject(p.toString());
+            copy.put(
+                "agent",
+                prefs().getString("agent", "vlc").equals("vlc")
+                    ? "VLC/3.0.21 LibVLC/3.0.21"
+                    : "SakanIPTV/1.16.0");
+            Provider client = new Provider(copy);
+            client.login();
+            main.post(
+                () -> {
+                  if (generation != accountGeneration || destroyed) return;
+                  try {
+                    if (save) {
+                      boolean updated = false;
+                      for (int i = 0; i < accounts.length(); i++)
+                        if (accounts.getJSONObject(i).optString("key").equals(p.optString("key"))) {
+                          accounts.put(i, p);
+                          updated = true;
+                          break;
+                        }
+                      if (!updated) accounts.put(p);
+                      persist();
+                    }
+                    api = client;
+                    account = p;
+                    prefs().edit().putString("selected", p.optString("key")).apply();
+                    state();
+                    emit(
+                        "connected",
+                        new JSONObject()
+                            .put("key", p.optString("key"))
+                            .put("name", p.optString("name"))
+                            .put("mode", p.optString("mode")));
+                    historyChanged();
+                    favoriteChannelsChanged();
+                    refreshSubscription();
+                    if (prefs().getBoolean("openLastChannel", false)) {
+                      try {
+                        JSONObject last =
+                            new JSONObject(historyPrefs().getString(accountKey() + ":last", "{}"));
+                        if (last.has("uid")
+                            && !layout("live").hidden(true, last.optString("category"))
+                            && !layout("live").hidden(false, last.optString("uid"))
+                            && !parental.locked(accountKey(), "live", last.optString("category")))
+                          historyPlay("live", last.optString("uid"), true);
+                      } catch (Exception ignored) {
+                      }
+                    }
+                  } catch (Exception e) {
+                    error(safe(e), "connect");
+                  }
+                });
+          } catch (Exception e) {
+            if (generation == accountGeneration) {
+              try {
+                emit(
+                    "error",
+                    new JSONObject()
+                        .put("message", safe(e))
+                        .put("request", "connect")
+                        .put(
+                            "field",
+                            e instanceof Provider.LoginFailure
+                                ? ((Provider.LoginFailure) e).field
+                                : e instanceof java.net.UnknownHostException
+                                        || e instanceof java.net.SocketTimeoutException
+                                        || ConnectionDiagnostics.ssl(e)
+                                        || ConnectionDiagnostics.plaintextTls(e)
+                                    ? "url"
+                                    : "")
+                        .put(
+                            "suggestHttp",
+                            p.optString("url").startsWith("https://")
+                                && ConnectionDiagnostics.plaintextTls(e)));
+              } catch (Exception ignored) {
+                error(safe(e), "connect");
+              }
+            }
+          }
+        });
+  }
+
+  public final class Bridge {
+    @JavascriptInterface
+    public void call(String action, String payload) {
+      main.post(
+          () -> {
+            try {
+              dispatch(action, object(payload));
+            } catch (Exception e) {
+              error(safe(e), "");
+            }
+          });
+    }
+  }
+
+  private void dispatch(String action, JSONObject data) throws Exception {
+    if (parental.manages()
+        && Arrays.asList(
+                "edit",
+                "delete",
+                "save",
+                "settings",
+                "parental",
+                "organize",
+                "exportBackup",
+                "importBackup")
+            .contains(action)) {
+      parental.require(
+          () -> {
+            try {
+              dispatch(action, data);
+            } catch (Exception e) {
+              error(safe(e), "");
+            }
+          });
+      return;
+    }
+    switch (action) {
+      case "parental":
+        parental.settings(
+            accountKey(), data.optString("kind", "live"), data.optString("category", "*"));
+        break;
+      case "lockNow":
+        parental.lockNow();
+        break;
+      case "unlockCategory":
+        {
+          String kind = data.optString("kind"), category = data.optString("category");
+          Runnable open =
+              () -> {
+                state();
+                try {
+                  emit(
+                      "sectionUnlocked",
+                      new JSONObject().put("kind", kind).put("category", category));
+                } catch (Exception ignored) {
+                }
+              };
+          if (parental.locked(accountKey(), kind, category)) parental.require(open);
+          else open.run();
+          break;
+        }
+      case "unlockSection":
+        {
+          String kind = data.optString("kind");
+          parental.require(
+              () -> {
+                state();
+                emit("sectionUnlocked", json("kind", kind));
+              });
+          break;
+        }
+      case "history":
+        historyChanged();
+        break;
+      case "subscription":
+        refreshSubscription();
+        break;
+      case "historyPlay":
+        historyPlay(data.optString("kind"), data.optString("uid"), data.optBoolean("restart"));
+        break;
+      case "clearHistory":
+        {
+          if (parental.manages()) {
+            parental.require(
+                () -> {
+                  clearWatchHistory(data.optString("kind"));
+                });
+          } else {
+            clearWatchHistory(data.optString("kind"));
+          }
+          break;
+        }
+      case "diagnostics":
+        connectionTest();
+        break;
+      case "previewBounds":
+        previewBounds(data);
+        break;
+      case "expandPreview":
+        expandPreview();
+        break;
+      case "stopPreview":
+        if (inPlayer && previewMode) stopPlayer();
+        break;
+      case "itemOptions":
+        {
+          Provider.Item item = optionItem(data.optString("kind"), data.optString("uid"));
+          if (item != null) showItemOptions(item, data.optString("kind"));
+          break;
+        }
+      case "organize":
+        if (parental.enabled() && !parental.unlocked()) parental.require(this::organizeMenu);
+        else organizeMenu();
+        break;
+      case "guide":
+        {
+          Provider.Item channel = store.get("live:" + data.optString("uid"));
+          if (channel == null) {
+            JSONObject saved = WatchHistory.find(history(), "live", data.optString("uid"));
+            if (saved == null) saved = savedFavorite(data.optString("uid"));
+            if (saved != null) channel = Provider.restored(saved);
+          }
+          if (channel == null)
+            throw new Exception(tr("Select a channel first.", "اختر قناة أولًا."));
+          showGuide(channel, "");
+          break;
+        }
+      case "details":
+        {
+          Provider.Item known = store.get(data.optString("kind") + ":" + data.optString("uid"));
+          String kind = data.optString("kind");
+          if (known == null) {
+            JSONObject saved = WatchHistory.find(history(), kind, data.optString("uid"));
+            if (saved != null) known = Provider.restored(saved);
+          }
+          final Provider.Item item = known;
+          if (item == null) break;
+          if (blocked(kind, item)) {
+            parental.require(
+                () -> {
+                  try {
+                    dispatch(action, data);
+                  } catch (Exception e) {
+                    error(safe(e), "");
+                  }
+                });
+            break;
+          }
+          Provider client = api;
+          int g = accountGeneration;
+          workers.submit(
+              () -> {
+                try {
+                  Provider.Item result = client.details(item, kind);
+                  if (g == accountGeneration) {
+                    registerArtwork(result);
+                  }
+                  if (g == accountGeneration)
+                    emit("details", result.json(kind, favorite(kind, result)));
+                } catch (Exception e) {
+                  if (g == accountGeneration) emit("detailsError", json("message", safe(e)));
+                }
+              });
+          break;
+        }
+      case "ready":
+        state();
+        break;
+      case "deviceMode":
+        {
+          String mode = data.optString("mode");
+          if (!mode.equals("mobile") && !mode.equals("tv"))
+            throw new Exception(tr("Choose Mobile or TV.", "اختر موبايل أو شاشة."));
+          if (!prefs().edit().putString("deviceMode", mode).commit())
+            throw new Exception(
+                tr(
+                    "Could not save device mode. Try again.",
+                    "تعذر حفظ نوع الجهاز. حاول مرة أخرى."));
+          applyDeviceMode();
+          state();
+          break;
+        }
+      case "checkUpdates":
+        {
+          String repo = data.optString("repository", updates.repository());
+          updates.configure(repo, data.optBoolean("automatic", updates.automatic()));
+          updates.check(true);
+          break;
+        }
+      case "cancelPlay":
+        playGeneration++;
+        break;
+      case "connect":
+        {
+          if (deviceMode().isEmpty())
+            throw new Exception(tr("Choose Mobile or TV first.", "اختر موبايل أو شاشة أولًا."));
+          JSONObject p = find(data.optString("key"));
+          if (p == null) throw new Exception(l("الحساب غير موجود"));
+          connect(p, false);
+          break;
+        }
+      case "edit":
+        {
+          JSONObject p = find(data.optString("key"));
+          if (p != null) emit("edit", p);
+          break;
+        }
+      case "save":
+        {
+          if (deviceMode().isEmpty())
+            throw new Exception(tr("Choose Mobile or TV first.", "اختر موبايل أو شاشة أولًا."));
+          JSONObject p = new JSONObject();
+          String existing = data.optString("key");
+          p.put("key", find(existing) == null ? UUID.randomUUID().toString() : existing);
+          p.put(
+              "name",
+              data.optString("name").trim().isEmpty()
+                  ? l("اشتراكي")
+                  : data.optString("name").trim());
+          String mode = data.optString("mode");
+          if (!mode.equals("MAC") && !mode.equals("XTREAM") && !mode.equals("M3U"))
+            throw new Exception(l("نوع حساب غير صحيح"));
+          p.put("mode", mode);
+          p.put(
+              "url",
+              mode.equals("M3U")
+                  ? Provider.normalizePlaylistUrl(data.optString("url"))
+                  : Provider.normalize(data.optString("url")));
+          for (String field : new String[] {"user", "pass", "mac", "serial", "device", "epg"})
+            p.put(
+                field, field.equals("pass") ? data.optString(field) : data.optString(field).trim());
+          if (mode.equals("M3U") && !p.optString("epg").isEmpty())
+            p.put("epg", Provider.normalizePlaylistUrl(p.optString("epg")));
+          if (mode.equals("XTREAM")
+              && (p.optString("user").isEmpty() || p.optString("pass").isEmpty()))
+            throw new Exception(l("أدخل اسم المستخدم وكلمة المرور"));
+          connect(p, true);
+          break;
+        }
+      case "delete":
+        {
+          String id = data.optString("key");
+          for (int i = 0; i < accounts.length(); i++)
+            if (accounts.getJSONObject(i).optString("key").equals(id)) {
+              accounts.remove(i);
+              break;
+            }
+          persist();
+          if (account != null && account.optString("key").equals(id)) {
+            api = null;
+            account = null;
+            accountGeneration++;
+            cache.clear();
+            store.clear();
+            emit("disconnected", new JSONObject());
+          }
+          state();
+          break;
+        }
+      case "catalog":
+        {
+          Provider client = api;
+          if (client == null) throw new Exception(l("أضف حسابًا واتصل به أولًا"));
+          String kind = data.optString("kind", "live"),
+              category = data.optString("category", "*"),
+              request = data.optString("request");
+          if (parental.locked(accountKey(), kind, category)) {
+            error(
+                tr(
+                    "This section is PIN protected. Unlock it from the navigation menu.",
+                    "هذا القسم محمي برقم سري. افتحه من القائمة الرئيسية."),
+                request);
+            break;
+          }
+          if (!Arrays.asList("live", "vod", "series").contains(kind))
+            throw new Exception(l("مكتبة غير صحيحة"));
+          if (kind.equals("series") && (client.macMode || client.m3uMode)) {
+            error(l("المسلسلات متاحة حاليًا لحسابات Xtream"), request);
+            break;
+          }
+          int generation = accountGeneration;
+          if (data.optBoolean("refresh")) {
+            catalogEpoch.put(kind, catalogEpoch(kind) + 1);
+            for (String cached : new ArrayList<>(cache.keySet()))
+              if (cached.startsWith(kind + ":")) cache.remove(cached);
+          }
+          int epoch = catalogEpoch(kind);
+          workers.submit(
+              () -> {
+                try {
+                  LinkedHashMap<String, String> categories = client.categories(kind);
+                  List<Provider.Item> list = cache.get(kind + ":" + category);
+                  if (list == null) {
+                    list = client.items(kind, category);
+                    if (generation == accountGeneration && epoch == catalogEpoch(kind))
+                      cache.put(kind + ":" + category, list);
+                  }
+                  if (epoch != catalogEpoch(kind)) return;
+                  sendItems("catalog", request, kind, list, categories, generation);
+                  if (data.optBoolean("refresh")) main.post(this::refreshSubscription);
+                } catch (Exception e) {
+                  if (generation == accountGeneration) error(safe(e), request);
+                }
+              });
+          break;
+        }
+      case "episodes":
+        {
+          Provider client = api;
+          if (client == null) break;
+          Provider.Item series = store.get("series:" + data.optString("uid"));
+          String request = data.optString("request");
+          int generation = accountGeneration;
+          if (series != null && blocked("series", series)) {
+            parental.require(
+                () -> {
+                  try {
+                    dispatch(action, data);
+                  } catch (Exception e) {
+                    error(safe(e), "");
+                  }
+                });
+            break;
+          }
+          if (series == null || !series.folder) throw new Exception(l("اختر مسلسلًا من القائمة"));
+          workers.submit(
+              () -> {
+                try {
+                  List<Provider.Item> episodes = client.episodes(series);
+                  if (generation != accountGeneration) return;
+                  registerArtwork(series);
+                  emit("details", series.json("series", favorite("series", series)));
+                  sendItems("episodes", request, "series", episodes, null, generation);
+                } catch (Exception e) {
+                  if (generation == accountGeneration) error(safe(e), request);
+                }
+              });
+          break;
+        }
+      case "play":
+        {
+          String kind = data.optString("kind");
+          if (kind.equals("live") && data.optBoolean("preview")) {
+            if (inPlayer
+                && previewEligible
+                && playing != null
+                && ("item:" + playing.id).equals(data.optString("uid"))) {
+              if (previewMode) expandPreview();
+              break;
+            }
+            previewMode = true;
+            previewEligible = true;
+          }
+          Provider.Item item = store.get(kind + ":" + data.optString("uid"));
+          if ((item == null || api != null && api.macMode && item.cmd.isEmpty())
+              && (WatchHistory.find(history(), kind, data.optString("uid")) != null
+                  || savedFavorite(kind, data.optString("uid")) != null)) {
+            historyPlay(kind, data.optString("uid"), data.optBoolean("restart"));
+            break;
+          }
+          if (item == null || item.folder) throw new Exception(l("اختر قناة أو حلقة من القائمة"));
+          if (data.optBoolean("restart")) beginPlayback(item, kind, 0, true);
+          else startPlayback(item, kind);
+          break;
+        }
+      case "favorite":
+        {
+          String kind = data.optString("kind");
+          Provider.Item item = store.get(kind + ":" + data.optString("uid"));
+          if (item == null) {
+            JSONObject saved = WatchHistory.find(history(), kind, data.optString("uid"));
+            if (saved == null) saved = savedFavorite(kind, data.optString("uid"));
+            if (saved != null) {
+              item = Provider.restored(saved);
+              store.put(key(kind, item), item);
+            }
+          }
+          if (item == null || account == null) break;
+          boolean value = !favorite(kind, item);
+          getSharedPreferences("favorites", 0)
+              .edit()
+              .putBoolean(account.optString("key") + ":" + key(kind, item), value)
+              .putBoolean(account.optString("key") + ":" + kind + ":" + item.id, value)
+              .apply();
+          emit(
+              "favorite",
+              new JSONObject()
+                  .put("kind", kind)
+                  .put("uid", data.optString("uid"))
+                  .put("favorite", value));
+          favoriteChannelsChanged();
+          historyChanged();
+          break;
+        }
+      case "exportBackup":
+        promptBackup(true);
+        break;
+      case "importBackup":
+        promptBackup(false);
+        break;
+      case "settings":
+        {
+          String mode = data.optString("deviceMode", deviceMode());
+          if (mode.equals("mobile") || mode.equals("tv"))
+            prefs().edit().putString("deviceMode", mode).apply();
+          applyDeviceMode();
+          updates.configure(
+              data.optString("updateRepository", updates.repository()),
+              data.optBoolean("automaticUpdates", updates.automatic()));
+          String f = data.optString("format", "auto"), agent = data.optString("agent", "vlc");
+          if (!Arrays.asList("auto", "hls", "ts").contains(f)) f = "auto";
+          if (!Arrays.asList("vlc", "sakan").contains(agent)) agent = "vlc";
+          prefs()
+              .edit()
+              .putString(
+                  "bufferProfile",
+                  BufferProfile.of(
+                          data.optString(
+                              "bufferProfile", prefs().getString("bufferProfile", "balanced")))
+                      .id)
+              .putBoolean(
+                  "openLastChannel",
+                  data.optBoolean("openLastChannel", prefs().getBoolean("openLastChannel", false)))
+              .putBoolean(
+                  "smartReconnect",
+                  data.optBoolean("smartReconnect", prefs().getBoolean("smartReconnect", true)))
+              .putBoolean("pip", data.optBoolean("pip", prefs().getBoolean("pip", true)))
+              .putString("format", f)
+              .putString("agent", agent)
+              .putString("language", AppLanguage.language(data.optString("language", language())))
+              .putString(
+                  "theme", data.optString("theme", "light").equals("dark") ? "dark" : "light")
+              .putString(
+                  "fontSize",
+                  Arrays.asList("small", "normal", "large", "xlarge")
+                          .contains(data.optString("fontSize", "normal"))
+                      ? data.optString("fontSize", "normal")
+                      : "normal")
+              .apply();
+          applyNativeLocale();
+          if (api != null)
+            api.profile.put(
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.0");
+          state();
+          emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
+          break;
+        }
+    }
+  }
+
+  private Button playerButton(String label, Runnable action) {
+    Button b = new Button(this);
+    b.setText(label);
+    b.setTextSize(13);
+    b.setTextColor(Color.WHITE);
+    b.setAllCaps(false);
+    b.setMinWidth(0);
+    b.setMinHeight(0);
+    b.setPadding(dp(8), 0, dp(8), 0);
+    android.graphics.drawable.StateListDrawable background =
+        new android.graphics.drawable.StateListDrawable();
+    for (int i = 0; i < 3; i++) {
+      android.graphics.drawable.GradientDrawable shape =
+          new android.graphics.drawable.GradientDrawable();
+      shape.setColor(i == 0 ? 0xee176d7f : i == 1 ? 0xee0d8a9b : 0xb31c4358);
+      shape.setCornerRadius(dp(6));
+      shape.setStroke(dp(1), i < 2 ? 0xff8feafa : 0x668bbbcf);
+      background.addState(
+          i == 0
+              ? new int[] {android.R.attr.state_focused}
+              : i == 1 ? new int[] {android.R.attr.state_pressed} : new int[] {},
+          shape);
+    }
+    b.setBackground(background);
+    b.setOnClickListener(
+        v -> {
+          scheduleControlsHide();
+          action.run();
+        });
+    return b;
+  }
+
+  private Provider.Item optionItem(String kind, String uid) {
+    Provider.Item item = store.get(kind + ":" + uid);
+    if (item != null) return item;
+    JSONObject saved = WatchHistory.find(history(), kind, uid);
+    if (saved == null) saved = savedFavorite(kind, uid);
+    return saved == null ? null : Provider.restored(saved);
+  }
+
+  private void showItemOptions(Provider.Item item, String kind) {
+    if (item == null || account == null) return;
+    int generation = accountGeneration;
+    if (blocked(kind, item)) {
+      parental.require(() -> showItemOptions(item, kind));
+      return;
+    }
+    List<String> labels = new ArrayList<>();
+    List<Runnable> actions = new ArrayList<>();
+    String uid = (item.folder ? "folder:" : "item:") + item.id;
+    if (!item.folder) {
+      labels.add(tr("Watch now", "شاهد الآن"));
+      actions.add(
+          () -> {
+            closeOverlay();
+            try {
+              dispatch("play", new JSONObject().put("kind", kind).put("uid", uid));
+            } catch (Exception e) {
+              error(safe(e), "");
+            }
+          });
+    }
+    labels.add(
+        favorite(kind, item)
+            ? tr("Remove from favorites", "إزالة من المفضلة")
+            : tr("Add to favorites", "إضافة إلى المفضلة"));
+    actions.add(
+        () -> {
+          try {
+            dispatch("favorite", new JSONObject().put("kind", kind).put("uid", uid));
+          } catch (Exception e) {
+            error(safe(e), "");
+          }
+        });
+    if (kind.equals("live")) {
+      labels.add(tr("Programme guide / Catch-up", "دليل البرامج والإعادة"));
+      actions.add(() -> showGuide(item, ""));
+    }
+    labels.add(tr("Open category", "فتح الباقة"));
+    actions.add(
+        () -> {
+          if (inPlayer) stopPlayer();
+          try {
+            dispatch(
+                "unlockCategory",
+                new JSONObject().put("kind", kind).put("category", item.category));
+          } catch (Exception e) {
+            error(safe(e), "");
+          }
+        });
+    labels.add(tr("Move to top", "نقل للبداية"));
+    actions.add(() -> editItemLayout(kind, item, false));
+    labels.add(tr("Hide channel / title", "إخفاء القناة / العنوان"));
+    actions.add(
+        () ->
+            new AlertDialog.Builder(this)
+                .setTitle(item.name)
+                .setMessage(
+                    tr(
+                        "Hide this item? Restore it through Settings > Organize channels and"
+                            + " categories.",
+                        "إخفاء هذا العنصر؟ يمكنك إظهاره مجددًا من الإعدادات ← ترتيب القنوات"
+                            + " والباقات."))
+                .setPositiveButton(tr("Hide", "إخفاء"), (d, w) -> editItemLayout(kind, item, true))
+                .setNegativeButton(tr("Cancel", "إلغاء"), null)
+                .show());
+    labels.add(tr("Parental controls", "الرقابة الأبوية"));
+    actions.add(() -> parental.settings(accountKey(), kind, item.category));
+    new AlertDialog.Builder(this)
+        .setTitle(item.name)
+        .setItems(
+            labels.toArray(new String[0]),
+            (d, w) -> {
+              if (generation == accountGeneration) actions.get(w).run();
+            })
+        .setNegativeButton(tr("Cancel", "إلغاء"), null)
+        .show();
+  }
+
+  private void editItemLayout(String kind, Provider.Item item, boolean hide) {
+    if (parental.manages()) {
+      parental.require(() -> editItemLayout(kind, item, hide));
+      return;
+    }
+    CatalogLayout value = layout(kind);
+    String uid = (item.folder ? "folder:" : "item:") + item.id;
+    if (hide) value.hide(false, uid, true);
+    else {
+      LinkedHashSet<String> ids = new LinkedHashSet<>();
+      List<Provider.Item> all = cache.get(kind + ":*");
+      if (all != null)
+        for (Provider.Item current : all)
+          ids.add((current.folder ? "folder:" : "item:") + current.id);
+      else
+        for (Map.Entry<String, Provider.Item> row : store.entrySet())
+          if (row.getKey().startsWith(kind + ":"))
+            ids.add((row.getValue().folder ? "folder:" : "item:") + row.getValue().id);
+      ids.add(uid);
+      List<String> ordered = value.ordered(false, ids);
+      if (!ordered.isEmpty()) value.move(false, uid, ordered.get(0), ids);
+    }
+    saveLayout(kind, value);
+    if (playerOverlay != null) closeOverlay();
+    Toast.makeText(
+            this,
+            hide
+                ? tr(
+                    "Hidden. Restore it from Organize.",
+                    "تم الإخفاء. يمكنك إظهاره من ترتيب القوائم.")
+                : tr("Moved to the top.", "تم النقل للبداية."),
+            0)
+        .show();
+  }
+
+  private int catalogEpoch(String kind) {
+    Integer value = catalogEpoch.get(kind);
+    return value == null ? 0 : value;
+  }
+
+  private void registerArtwork(Provider.Item item) {
+    Provider client = api;
+    if (client == null) return;
+    item.cover = client.artworkUrl(item.cover);
+    if (!item.cover.isEmpty()) artwork.add(item.cover);
+  }
+
+  private String favoriteStorageKey(String kind) {
+    return accountKey() + (kind.equals("live") ? "" : ":" + kind);
+  }
+
+  private JSONObject savedFavorite(String uid) {
+    return savedFavorite("live", uid);
+  }
+
+  private JSONObject savedFavorite(String kind, String uid) {
+    try {
+      JSONArray list =
+          new JSONArray(
+              getSharedPreferences("favorite_items", 0).getString(favoriteStorageKey(kind), "[]"));
+      return WatchHistory.find(list, kind, uid);
+    } catch (Exception ignored) {
+    }
+    return null;
+  }
+
+  private void favoriteChannelsChanged() {
+    if (account == null) return;
+    for (String kind : new String[] {"live", "vod", "series"}) favoriteItemsChanged(kind);
+  }
+
+  private void favoriteItemsChanged(String kind) {
+    try {
+      LinkedHashMap<String, Provider.Item> items = new LinkedHashMap<>();
+      JSONArray saved =
+          new JSONArray(
+              getSharedPreferences("favorite_items", 0).getString(favoriteStorageKey(kind), "[]"));
+      for (int i = 0; i < saved.length(); i++) {
+        Provider.Item item = Provider.restored(saved.getJSONObject(i));
+        items.put(key(kind, item), item);
+      }
+      JSONArray recent = history();
+      for (int i = 0; i < recent.length(); i++) {
+        JSONObject entry = recent.optJSONObject(i);
+        if (entry != null && entry.optString("kind").equals(kind)) {
+          Provider.Item item = Provider.restored(entry);
+          items.put(key(kind, item), item);
+        }
+      }
+      for (Map.Entry<String, Provider.Item> entry : store.entrySet())
+        if (entry.getKey().startsWith(kind + ":")) items.put(entry.getKey(), entry.getValue());
+      JSONArray persist = new JSONArray(), visible = new JSONArray();
+      for (Provider.Item item : arrange(kind, new ArrayList<>(items.values())))
+        if (favorite(kind, item)) {
+          registerArtwork(item);
+          JSONObject value = item.json(kind, true);
+          persist.put(value);
+          if (!blocked(kind, item) && !hidden(kind, item)) {
+            visible.put(value);
+            store.put(key(kind, item), item);
+          }
+        }
+      getSharedPreferences("favorite_items", 0)
+          .edit()
+          .putString(favoriteStorageKey(kind), persist.toString())
+          .apply();
+      emit(
+          kind.equals("live") ? "favoriteChannels" : "favoriteItems",
+          json("items", visible).put("kind", kind));
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void refreshSubscription() {
+    Provider client = api;
+    if (client == null) return;
+    try {
+      emit("subscription", json("key", accountKey()).put("expiry", client.expiry.json()));
+    } catch (Exception ignored) {
+    }
+    if (subscriptionRefreshing) return;
+    subscriptionRefreshing = true;
+    int generation = accountGeneration;
+    workers.submit(
+        () -> {
+          try {
+            client.refreshSubscription();
+          } catch (Exception ignored) {
+          }
+          main.post(
+              () -> {
+                if (generation != accountGeneration || destroyed) return;
+                subscriptionRefreshing = false;
+                try {
+                  emit(
+                      "subscription",
+                      new JSONObject()
+                          .put("key", accountKey())
+                          .put("expiry", client.expiry.json()));
+                } catch (Exception ignored) {
+                }
+              });
+        });
+  }
+
+  private String tr(String en, String ar) {
+    return language().equals("ar") ? ar : en;
+  }
+
+  private String accountKey() {
+    return account == null ? "" : account.optString("key");
+  }
+
+  private android.content.SharedPreferences historyPrefs() {
+    return getSharedPreferences("history", 0);
+  }
+
+  private JSONArray watchProgress() {
+    try {
+      return new JSONArray(getSharedPreferences("watch_progress", 0).getString(accountKey(), "[]"));
+    } catch (Exception ignored) {
+      return new JSONArray();
+    }
+  }
+
+  private void clearWatchHistory(String kind) {
+    if (!kind.equals("live") && !kind.equals("vod") && !kind.equals("series")) return;
+    historyPrefs()
+        .edit()
+        .putString(accountKey(), WatchHistory.withoutKind(history(), kind).toString())
+        .apply();
+    if (kind.equals("live")) historyPrefs().edit().remove(accountKey() + ":last").apply();
+    try {
+      JSONArray progress =
+          new JSONArray(getSharedPreferences("watch_progress", 0).getString(accountKey(), "[]"));
+      getSharedPreferences("watch_progress", 0)
+          .edit()
+          .putString(accountKey(), WatchHistory.withoutKind(progress, kind).toString())
+          .apply();
+    } catch (Exception ignored) {
+    }
+    historyChanged();
+  }
+
+  private JSONArray history() {
+    try {
+      return new JSONArray(historyPrefs().getString(accountKey(), "[]"));
+    } catch (Exception e) {
+      return new JSONArray();
+    }
+  }
+
+  private void historyChanged() {
+    try {
+      JSONArray recent = history(), out = new JSONArray();
+      for (int i = 0; i < recent.length(); i++) {
+        JSONObject e = recent.optJSONObject(i);
+        if (e != null
+            && !parental.locked(accountKey(), e.optString("kind"), e.optString("category"))
+            && !layout(e.optString("kind")).hidden(true, e.optString("category"))
+            && !layout(e.optString("kind")).hidden(false, e.optString("uid"))) {
+          e.put("favorite", favorite(e.optString("kind"), Provider.restored(e)));
+          {
+            Provider.Item item = Provider.restored(e);
+            registerArtwork(item);
+            e.put("cover", item.cover);
+          }
+          out.put(e);
+        }
+      }
+      emit("history", new JSONObject().put("items", out).put("progress", watchProgress()));
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void remember() {
+    if (account == null || playing == null || player == null || !playerReady) return;
+    try {
+      JSONObject entry = playing.json(playingKind, favorite(playingKind, playing));
+      long position = Math.max(0, player.getCurrentPosition()), duration = player.getDuration();
+      if (duration <= 0 && playing.durationSeconds > 0) duration = playing.durationSeconds * 1000;
+      entry
+          .put("positionMs", playingKind.equals("live") ? 0 : position)
+          .put("durationMs", duration > 0 ? duration : 0)
+          .put(
+              "resumable",
+              !playingKind.equals("live") && WatchHistory.resumable(position, duration))
+          .put("watchedAt", System.currentTimeMillis());
+      if (!playingKind.equals("live"))
+        getSharedPreferences("watch_progress", 0)
+            .edit()
+            .putString(
+                accountKey(),
+                WatchHistory.remember(
+                        watchProgress(),
+                        new JSONObject()
+                            .put("kind", playingKind)
+                            .put("uid", entry.getString("uid"))
+                            .put("positionMs", position)
+                            .put("durationMs", duration > 0 ? duration : 0)
+                            .put("resumable", entry.optBoolean("resumable")),
+                        2000)
+                    .toString())
+            .apply();
+      historyPrefs()
+          .edit()
+          .putString(accountKey(), WatchHistory.remember(history(), entry, 100).toString())
+          .apply();
+      if (playingKind.equals("live") && !archivePlaying)
+        historyPrefs().edit().putString(accountKey() + ":last", entry.toString()).apply();
+    } catch (Exception ignored) {
+    }
+  }
+
+  private final Runnable progressTick =
+      new Runnable() {
+        public void run() {
+          if (!destroyed && inPlayer) {
+            remember();
+            main.postDelayed(this, 10000);
+          }
+        }
+      };
+
+  private void historyPlay(String kind, String uid, boolean restart) {
+    JSONObject entry = WatchHistory.find(history(), kind, uid);
+    if (entry == null) entry = savedFavorite(kind, uid);
+    if (entry == null) return;
+    final JSONObject savedEntry = entry;
+    Provider.Item cached = store.get(kind + ":" + uid);
+    if (cached != null && (!api.macMode || !cached.cmd.isEmpty())) {
+      if (restart) beginPlayback(cached, kind, 0, true);
+      else startPlayback(cached, kind);
+      return;
+    }
+    Provider client = api;
+    int generation = accountGeneration;
+    workers.submit(
+        () -> {
+          try {
+            Provider.Item item = Provider.restored(savedEntry);
+            if (client.macMode) {
+              item = null;
+              for (Provider.Item candidate :
+                  client.items(kind, savedEntry.optString("category", "*")))
+                if (candidate.id.equals(savedEntry.optString("id"))) {
+                  item = candidate;
+                  break;
+                }
+              if (item == null)
+                throw new Exception(
+                    tr(
+                        "This item is no longer in the subscription.",
+                        "هذا العنصر لم يعد موجودًا في الاشتراك."));
+              if (item.cmd.isEmpty())
+                throw new Exception(
+                    tr(
+                        "The portal did not supply a stream command.",
+                        "البوابة لم ترجع أمر تشغيل للبث."));
+            }
+            Provider.Item selected = item;
+            main.post(
+                () -> {
+                  if (generation != accountGeneration || destroyed) return;
+                  store.put(key(kind, selected), selected);
+                  if (restart) beginPlayback(selected, kind, 0, true);
+                  else startPlayback(selected, kind);
+                });
+          } catch (Exception e) {
+            if (generation == accountGeneration) error(safe(e), "history");
+          }
+        });
+  }
+
+  private boolean blocked(String kind, Provider.Item item) {
+    return parental.locked(accountKey(), kind, item.category);
+  }
+
+  private void startPlayback(Provider.Item item, String kind) {
+    if (blocked(kind, item)) {
+      parental.require(() -> startPlayback(item, kind));
+      return;
+    }
+    JSONObject saved =
+        WatchHistory.find(watchProgress(), kind, (item.folder ? "folder:" : "item:") + item.id);
+    if (saved == null)
+      saved = WatchHistory.find(history(), kind, (item.folder ? "folder:" : "item:") + item.id);
+    if (!kind.equals("live") && saved != null && saved.optBoolean("resumable")) {
+      long position = saved.optLong("positionMs");
+      new AlertDialog.Builder(this)
+          .setTitle(tr("Continue watching", "أكمل المشاهدة"))
+          .setMessage(item.name + "\n" + clockDuration(position))
+          .setPositiveButton(
+              tr("Resume", "استكمال"), (d, w) -> beginPlayback(item, kind, position, true))
+          .setNeutralButton(
+              tr("Start over", "من البداية"), (d, w) -> beginPlayback(item, kind, 0, true))
+          .setNegativeButton(tr("Cancel", "إلغاء"), null)
+          .show();
+      return;
+    }
+    beginPlayback(item, kind, 0, true);
+  }
+
+  private String clockDuration(long millis) {
+    long seconds = Math.max(0, millis / 1000);
+    return String.format(
+        Locale.ROOT, "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60);
+  }
+
+  private void preparePlayer(Provider.Item item, String kind, long position) {
+    playing = item;
+    playingKind = kind;
+    urls = Collections.emptyList();
+    initialSeek = position;
+    attempt = 0;
+    failures.clear();
+    showingFailure = false;
+    showPlayer();
+    playerState.setText(tr("Preparing stream…", "جارٍ تجهيز البث…"));
+  }
+
+  private void preparationFailed(Exception failure) {
+    if (streamLoading != null) streamLoading.setVisibility(View.GONE);
+    showingFailure = true;
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Could not prepare stream", "تعذر تجهيز البث"))
+        .setMessage(safe(failure))
+        .setPositiveButton(
+            tr("Retry", "إعادة المحاولة"),
+            (d, w) -> {
+              showingFailure = false;
+              retry();
+            })
+        .setNegativeButton(tr("Back", "رجوع"), (d, w) -> stopPlayer())
+        .setOnCancelListener(d -> stopPlayer())
+        .show();
+  }
+
+  private void beginPlayback(Provider.Item item, String kind, long position, boolean userAction) {
+    if (blocked(kind, item)) {
+      parental.require(() -> beginPlayback(item, kind, position, userAction));
+      return;
+    }
+    Provider client = api;
+    if (client == null) return;
+    if (!kind.equals("live")) {
+      previewMode = false;
+      previewEligible = false;
+    }
+    remember();
+    if (userAction) {
+      playIntent = true;
+      reconnectAttempt = 0;
+      archivePlaying = false;
+      archivedProgramme = null;
+    }
+    int current = ++playGeneration, generation = accountGeneration;
+    preparePlayer(item, kind, position);
+    workers.submit(
+        () -> {
+          try {
+            List<String> links = client.streams(item, kind, prefs().getString("format", "auto"));
+            if (links.isEmpty())
+              throw new IOException(
+                  tr("The provider did not supply a stream URL.", "المزوّد لم يرجع رابطًا للبث."));
+            main.post(
+                () -> {
+                  if (current != playGeneration
+                      || generation != accountGeneration
+                      || destroyed
+                      || !inPlayer) return;
+                  urls = links;
+                  openAttempt();
+                });
+          } catch (Exception e) {
+            main.post(
+                () -> {
+                  if (current == playGeneration
+                      && generation == accountGeneration
+                      && inPlayer
+                      && !destroyed) preparationFailed(e);
+                });
+          }
+        });
+  }
+
+  private void startCatchup(Provider.Item channel, Programme programme) {
+    beginCatchup(channel, programme, true);
+  }
+
+  private void beginCatchup(Provider.Item channel, Programme programme, boolean userAction) {
+    if (blocked("live", channel)) {
+      parental.require(() -> beginCatchup(channel, programme, userAction));
+      return;
+    }
+    Provider client = api;
+    if (client == null) return;
+    previewMode = false;
+    previewEligible = false;
+    remember();
+    if (userAction) {
+      playIntent = true;
+      reconnectAttempt = 0;
+    }
+    archivePlaying = true;
+    archivedProgramme = programme;
+    int current = ++playGeneration, generation = accountGeneration;
+    preparePlayer(channel, "live", 0);
+    workers.submit(
+        () -> {
+          try {
+            String link = client.catchup(channel, programme);
+            main.post(
+                () -> {
+                  if (current != playGeneration
+                      || generation != accountGeneration
+                      || destroyed
+                      || !inPlayer) return;
+                  urls = Collections.singletonList(link);
+                  openAttempt();
+                });
+          } catch (Exception e) {
+            main.post(
+                () -> {
+                  if (current == playGeneration
+                      && generation == accountGeneration
+                      && inPlayer
+                      && !destroyed) preparationFailed(e);
+                });
+          }
+        });
+  }
+
+  private void previewEvent() {
+    try {
+      emit(
+          "previewState",
+          new JSONObject()
+              .put("key", accountKey())
+              .put("uid", playing == null ? "" : "item:" + playing.id)
+              .put("name", playing == null ? "" : playing.name)
+              .put("fullscreen", !previewMode));
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void previewBounds(JSONObject data) {
+    previewRectVisible = data.optBoolean("visible");
+    previewX = (float) data.optDouble("x", 0);
+    previewY = (float) data.optDouble("y", 0);
+    previewW = (float) data.optDouble("width", 0);
+    previewH = (float) data.optDouble("height", 0);
+    previewViewport = (float) data.optDouble("viewport", 0);
+    layoutPreview();
+  }
+
+  private void layoutPreview() {
+    if (!previewMode || !inPlayer || playerStage == null || webHost == null) return;
+    int[] rect =
+        previewRectVisible
+            ? PreviewViewport.map(
+                previewX,
+                previewY,
+                previewW,
+                previewH,
+                previewViewport,
+                web.getWidth(),
+                web.getHeight())
+            : null;
+    if (rect == null) {
+      playerStage.setVisibility(View.GONE);
+      return;
+    }
+    FrameLayout.LayoutParams params =
+        new FrameLayout.LayoutParams(rect[2], rect[3], Gravity.TOP | Gravity.LEFT);
+    params.leftMargin = rect[0];
+    params.topMargin = rect[1];
+    playerStage.setLayoutParams(params);
+    playerStage.setVisibility(View.VISIBLE);
+  }
+
+  private void detachPreviewStage() {
+    if (webHost != null && playerStage != null && playerStage.getParent() == webHost)
+      webHost.removeView(playerStage);
+  }
+
+  private void showPreviewPlayer(boolean keepEngine) {
+    main.removeCallbacks(hideControlsTask);
+    consumeRevealKey = false;
+    boolean first = !inPlayer;
+    if (first) previousOrientation = getRequestedOrientation();
+    if (keepEngine) {
+      if (playerView != null) playerView.setPlayer(null);
+      detachPreviewStage();
+    } else release();
+    inPlayer = true;
+    previewMode = true;
+    playerReady = keepEngine && player != null && player.getPlaybackState() == Player.STATE_READY;
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    immersivePlayer(false);
+    playerChrome = null;
+    playerHeader = null;
+    channelBar = null;
+    playerOverlay = null;
+    playerState = new TextView(this);
+    programmeText = new TextView(this);
+    playerStage = new FrameLayout(this);
+    playerStage.setBackgroundColor(Color.BLACK);
+    playerView = new PlayerView(this);
+    playerView.setFocusable(false);
+    playerView.setUseController(false);
+    playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+    playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+    playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+    streamLoading = new ProgressBar(this);
+    playerStage.addView(
+        streamLoading, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+    Button expand = new Button(this);
+    expand.setText("");
+    expand.setBackgroundColor(Color.TRANSPARENT);
+    expand.setFocusable(false);
+    expand.setContentDescription(tr("Expand preview", "تكبير المعاينة"));
+    expand.setOnClickListener(v -> expandPreview());
+    playerStage.addView(expand, new FrameLayout.LayoutParams(-1, -1));
+    webHost.addView(playerStage, new FrameLayout.LayoutParams(1, 1));
+    if (webHost.getParent() == null) setContentView(webHost);
+    if (!web.hasFocus()) web.requestFocus();
+    if (keepEngine && player != null) {
+      playerView.setPlayer(player);
+      streamLoading.setVisibility(View.GONE);
+    }
+    layoutPreview();
+    main.removeCallbacks(progressTick);
+    main.postDelayed(progressTick, 10000);
+    startMediaSession();
+    mediaState();
+    previewEvent();
+    emit("requestPreviewBounds", new JSONObject());
+  }
+
+  private void expandPreview() {
+    if (!inPlayer || !previewMode) return;
+    previewMode = false;
+    if (!television()) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    showFullPlayer(true);
+    previewEvent();
+    if (player != null) {
+      playIntent = true;
+      player.play();
+    }
+  }
+
+  private void shrinkPreview() {
+    if (!inPlayer || !previewEligible || !playingKind.equals("live")) return;
+    previewMode = true;
+    setRequestedOrientation(previousOrientation);
+    showPreviewPlayer(true);
+  }
+
+  private void immersivePlayer(boolean active) {
+    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), !active);
+    androidx.core.view.WindowInsetsControllerCompat bars =
+        androidx.core.view.WindowCompat.getInsetsController(
+            getWindow(), getWindow().getDecorView());
+    if (active) {
+      bars.setSystemBarsBehavior(
+          androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+      bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+    } else bars.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars());
+  }
+
+  private boolean controlsVisible() {
+    if (previewMode) return false;
+    return playerChrome != null && playerChrome.getVisibility() == View.VISIBLE
+        || playerView != null && playerView.isControllerFullyVisible();
+  }
+
+  private void scheduleControlsHide() {
+    main.removeCallbacks(hideControlsTask);
+    if (inPlayer && !previewMode && !pipActive())
+      main.postDelayed(hideControlsTask, PlaybackNavigation.CONTROLS_TIMEOUT_MS);
+  }
+
+  private final Runnable hideControlsTask =
+      new Runnable() {
+        public void run() {
+          if (!inPlayer || previewMode || pipActive()) return;
+          if (foreground && !getWindow().getDecorView().hasWindowFocus()) {
+            main.postDelayed(this, PlaybackNavigation.CONTROLS_TIMEOUT_MS);
+            return;
+          }
+          hidePlayerControls();
+        }
+      };
+
+  private void hidePlayerControls() {
+    main.removeCallbacks(hideControlsTask);
+    if (previewMode) return;
+    if (playerChrome != null) playerChrome.setVisibility(View.GONE);
+    if (playerView != null) {
+      playerView.hideController();
+      if (inPlayer && foreground && playerOverlay == null) playerView.requestFocus();
+    }
+  }
+
+  private void showPlayerControls() {
+    if (!inPlayer || previewMode || pipActive() || playerOverlay != null) return;
+    if (playerChrome != null) playerChrome.setVisibility(View.VISIBLE);
+    if (playerView != null) playerView.showController();
+    scheduleControlsHide();
+  }
+
+  private int resizeMode() {
+    return prefs().getBoolean("fitVideo", false)
+        ? AspectRatioFrameLayout.RESIZE_MODE_FIT
+        : AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
+  }
+
+  private void toggleVideoFit() {
+    boolean fit = playerView.getResizeMode() != AspectRatioFrameLayout.RESIZE_MODE_FIT;
+    prefs().edit().putBoolean("fitVideo", fit).apply();
+    playerView.setResizeMode(resizeMode());
+    Toast.makeText(
+            this,
+            fit
+                ? tr("Fit video · preserve all edges", "ملاءمة الفيديو · إظهار كل الأطراف")
+                : tr("Fill screen · crop edges when needed", "ملء الشاشة · قص الأطراف عند الحاجة"),
+            0)
+        .show();
+  }
+
+  private void showPlayer() {
+    if (previewMode) {
+      showPreviewPlayer(false);
+      return;
+    }
+    showFullPlayer(false);
+  }
+
+  private void showFullPlayer(boolean keepEngine) {
+    boolean first = !inPlayer;
+    if (first) {
+      previousOrientation = getRequestedOrientation();
+      if (!television()) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    }
+    if (keepEngine) {
+      if (playerView != null) playerView.setPlayer(null);
+      detachPreviewStage();
+    } else release();
+    inPlayer = true;
+    playerReady = keepEngine && player != null && player.getPlaybackState() == Player.STATE_READY;
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    immersivePlayer(true);
+    playerStage = new FrameLayout(this);
+    playerStage.setBackgroundColor(Color.BLACK);
+    playerStage.setLayoutDirection(
+        language().equals("ar") ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+    playerView = new PlayerView(this);
+    playerView.setFocusable(true);
+    playerView.setResizeMode(resizeMode());
+    playerView.setControllerAutoShow(false);
+    playerView.setControllerShowTimeoutMs(PlaybackNavigation.CONTROLS_TIMEOUT_MS);
+    playerView.setControllerHideOnTouch(true);
+    playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+    playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+    streamLoading = new ProgressBar(this);
+    streamLoading.setContentDescription(tr("Preparing stream", "تجهيز البث"));
+    playerStage.addView(
+        streamLoading, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
+    playerChrome = new LinearLayout(this);
+    playerChrome.setOrientation(1);
+    android.graphics.drawable.GradientDrawable shade =
+        new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] {0xe608101d, 0xb008101d, 0x0008101d});
+    playerChrome.setBackground(shade);
+    playerChrome.setPadding(dp(10), dp(8), dp(10), dp(16));
+    playerHeader = new LinearLayout(this);
+    playerHeader.setGravity(Gravity.CENTER_VERTICAL);
+    Button close = playerButton("×", this::stopPlayer);
+    close.setTextSize(24);
+    close.setContentDescription(tr("Return to library", "الرجوع للمكتبة"));
+    playerHeader.addView(close, new LinearLayout.LayoutParams(dp(48), dp(44)));
+    TextView title = new TextView(this);
+    title.setText(playing.name + (archivePlaying ? " · " + tr("Catch-up", "إعادة") : ""));
+    title.setTextColor(Color.WHITE);
+    title.setTextSize(18);
+    title.setSingleLine(true);
+    title.setGravity(Gravity.CENTER_VERTICAL);
+    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    title.setPadding(dp(8), 0, dp(8), 0);
+    playerHeader.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
+    Button rotate = playerButton("⟳", this::rotatePlayback);
+    rotate.setTextSize(24);
+    rotate.setContentDescription(tr("Rotate screen", "تدوير الشاشة"));
+    playerHeader.addView(rotate, new LinearLayout.LayoutParams(dp(48), dp(44)));
+    Button options = playerButton("⋮", this::playerMenu);
+    options.setTextSize(24);
+    options.setContentDescription(tr("Player options", "خيارات المشغل"));
+    playerHeader.addView(options, new LinearLayout.LayoutParams(dp(48), dp(44)));
+    playerChrome.addView(playerHeader);
+    channelBar = null;
+    if (playingKind.equals("live")) {
+      channelBar = new LinearLayout(this);
+      channelBar.addView(
+          playerButton(tr("Previous", "السابق"), () -> switchChannel(-1)),
+          new LinearLayout.LayoutParams(0, dp(42), 1));
+      channelBar.addView(
+          playerButton(tr("Channels", "القنوات"), this::showChannels),
+          new LinearLayout.LayoutParams(0, dp(42), 1));
+      channelBar.addView(
+          playerButton(tr("Next", "التالي"), () -> switchChannel(1)),
+          new LinearLayout.LayoutParams(0, dp(42), 1));
+      playerChrome.addView(channelBar);
+    }
+    playerState = new TextView(this);
+    playerState.setTextColor(Color.rgb(190, 190, 190));
+    playerState.setTextSize(11);
+    playerState.setPadding(dp(12), dp(2), dp(12), dp(2));
+    playerChrome.addView(playerState);
+    programmeText = new TextView(this);
+    programmeText.setTextColor(Color.LTGRAY);
+    programmeText.setTextSize(12);
+    programmeText.setPadding(dp(12), dp(3), dp(12), dp(3));
+    programmeText.setVisibility(View.GONE);
+    programmeText.setOnClickListener(v -> showGuide(playing, ""));
+    playerChrome.addView(programmeText);
+    playerStage.addView(playerChrome, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+    playerView.setControllerVisibilityListener(
+        (PlayerView.ControllerVisibilityListener)
+            visibility -> {
+              if (!inPlayer || previewMode || pipActive()) return;
+              if (playerChrome != null) playerChrome.setVisibility(visibility);
+              if (visibility == View.VISIBLE) scheduleControlsHide();
+              else {
+                main.removeCallbacks(hideControlsTask);
+                if (playerOverlay == null && foreground) playerView.requestFocus();
+              }
+            });
+    setContentView(playerStage);
+    if (keepEngine && player != null) {
+      playerView.setPlayer(player);
+      streamLoading.setVisibility(View.GONE);
+    }
+    playerView.requestFocus();
+    showPlayerControls();
+    main.removeCallbacks(progressTick);
+    main.postDelayed(progressTick, 10000);
+    startMediaSession();
+    mediaState();
+  }
+
+  private void playerMenu() {
+    List<String> labels = new ArrayList<>();
+    List<Runnable> actions = new ArrayList<>();
+    if (playingKind.equals("live")) {
+      labels.add(tr("Previous channel", "القناة السابقة"));
+      actions.add(this::previousChannel);
+      labels.add(tr("Programme guide / Catch-up", "دليل البرامج والإعادة"));
+      actions.add(() -> showGuide(playing, ""));
+    }
+    labels.add(tr("Audio track", "المسار الصوتي"));
+    actions.add(() -> chooseTrack(C.TRACK_TYPE_AUDIO));
+    labels.add(tr("Subtitles", "الترجمة"));
+    actions.add(() -> chooseTrack(C.TRACK_TYPE_TEXT));
+    labels.add(tr("Buffering", "التخزين المؤقت"));
+    actions.add(this::chooseBuffer);
+    if (!playingKind.equals("live") || archivePlaying) {
+      labels.add(tr("Playback speed", "سرعة التشغيل"));
+      actions.add(this::chooseSpeed);
+    }
+    labels.add(
+        sleepDeadlineMs > System.currentTimeMillis()
+            ? tr("Sleep timer · on", "مؤقت النوم · يعمل")
+            : tr("Sleep timer", "مؤقت النوم"));
+    actions.add(this::chooseSleepTimer);
+    labels.add(tr("Open in external player", "فتح بمشغل خارجي"));
+    actions.add(this::openExternalPlayer);
+    labels.add(tr("Floating player", "نافذة مشاهدة عائمة"));
+    actions.add(this::enterFloating);
+    labels.add(tr("Fit / fill screen", "ملاءمة / ملء الشاشة"));
+    actions.add(this::toggleVideoFit);
+    labels.add(tr("Stream format", "صيغة البث"));
+    actions.add(this::chooseFormat);
+    labels.add(tr("Connection test", "اختبار الاتصال"));
+    actions.add(this::connectionTest);
+    labels.add(tr("Toggle favorite", "إضافة / إزالة من المفضلة"));
+    actions.add(
+        () -> {
+          try {
+            dispatch(
+                "favorite",
+                new JSONObject().put("kind", playingKind).put("uid", "item:" + playing.id));
+          } catch (Exception ignored) {
+          }
+        });
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Player options", "خيارات المشغل"))
+        .setItems(labels.toArray(new String[0]), (d, w) -> actions.get(w).run())
+        .show();
+  }
+
+  private void closeOverlay() {
+    if (playerOverlay != null && playerStage != null) {
+      View focus = getCurrentFocus();
+      if (focus != null)
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+            .hideSoftInputFromWindow(focus.getWindowToken(), 0);
+      playerStage.removeView(playerOverlay);
+      playerOverlay = null;
+      playerView.requestFocus();
+    }
+  }
+
+  private void showChannels() {
+    hidePlayerControls();
+    List<Provider.Item> channels = cache.get("live:*");
+    if (channels == null) {
+      ensureLiveChannels(rows -> showChannels());
+      return;
+    }
+    closeOverlay();
+    playerOverlay = new LinearLayout(this);
+    playerOverlay.setOrientation(1);
+    playerOverlay.setPadding(dp(8), dp(8), dp(8), dp(8));
+    playerOverlay.setBackgroundColor(Color.argb(246, 24, 57, 74));
+    LinearLayout head = new LinearLayout(this);
+    TextView name = new TextView(this);
+    name.setText(tr("Channels", "القنوات"));
+    name.setTextColor(Color.WHITE);
+    head.addView(name, new LinearLayout.LayoutParams(0, dp(40), 1));
+    head.addView(
+        playerButton("×", this::closeOverlay), new LinearLayout.LayoutParams(dp(44), dp(40)));
+    playerOverlay.addView(head);
+    EditText query = new EditText(this);
+    query.setSingleLine(true);
+    query.setHint(tr("Search channels", "ابحث عن قناة"));
+    query.setTextColor(Color.WHITE);
+    query.setHintTextColor(Color.GRAY);
+    playerOverlay.addView(query);
+    ListView list = new ListView(this);
+    playerOverlay.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+    List<Provider.Item> visible = new ArrayList<>();
+    Runnable filter =
+        () -> {
+          visible.clear();
+          List<String> labels = new ArrayList<>();
+          String q = query.getText().toString().toLowerCase(Locale.ROOT);
+          for (Provider.Item channel : visibleChannels())
+            if (channel.name.toLowerCase(Locale.ROOT).contains(q)) {
+              visible.add(channel);
+              labels.add((channel.id.equals(playing.id) ? "▶ " : "") + channel.name);
+            }
+          list.setAdapter(nativeAdapter(labels, true));
+        };
+    query.addTextChangedListener(
+        new android.text.TextWatcher() {
+          public void beforeTextChanged(CharSequence s, int a, int c, int n) {}
+
+          public void onTextChanged(CharSequence s, int a, int b, int c) {
+            filter.run();
+          }
+
+          public void afterTextChanged(android.text.Editable e) {}
+        });
+    list.setOnItemClickListener(
+        (p, v, position, id) -> {
+          Provider.Item selected = visible.get(position);
+          closeOverlay();
+          startPlayback(selected, "live");
+        });
+    list.setOnItemLongClickListener(
+        (p, v, position, id) -> {
+          showItemOptions(visible.get(position), "live");
+          return true;
+        });
+    FrameLayout.LayoutParams layout =
+        new FrameLayout.LayoutParams(
+            Math.min(dp(340), (int) (getResources().getDisplayMetrics().widthPixels * .78)),
+            -1,
+            language().equals("ar") ? Gravity.RIGHT : Gravity.LEFT);
+    playerStage.addView(playerOverlay, layout);
+    filter.run();
+    list.requestFocus();
+  }
+
+  private ArrayAdapter<String> nativeAdapter(List<String> labels) {
+    return nativeAdapter(labels, false);
+  }
+
+  private ArrayAdapter<String> nativeAdapter(List<String> labels, boolean dark) {
+    return new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+      @Override
+      public View getView(int position, View convert, ViewGroup parent) {
+        TextView v = (TextView) super.getView(position, convert, parent);
+        v.setTextColor(dark ? Color.WHITE : Color.rgb(21, 61, 80));
+        v.setTextSize(16);
+        v.setMinHeight(dp(52));
+        return v;
+      }
+    };
+  }
+
+  private void showGuide(Provider.Item channel, String day) {
+    if (blocked("live", channel)) {
+      parental.require(() -> showGuide(channel, day));
+      return;
+    }
+    int generation = accountGeneration;
+    Provider client = api;
+    LinearLayout content = new LinearLayout(this);
+    content.setOrientation(1);
+    content.setPadding(dp(10), dp(6), dp(10), dp(6));
+    Spinner dates = new Spinner(this);
+    List<String> dayValues = new ArrayList<>(), dayLabels = new ArrayList<>();
+    java.text.SimpleDateFormat keyDate = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+    keyDate.setTimeZone(client.timeZone());
+    Calendar date = Calendar.getInstance(client.timeZone());
+    for (int n = 0; n < 8; n++) {
+      dayValues.add(keyDate.format(date.getTime()));
+      dayLabels.add(
+          (n == 0
+              ? tr("Today", "اليوم")
+              : n == 1 ? tr("Yesterday", "أمس") : keyDate.format(date.getTime())));
+      date.add(Calendar.DAY_OF_MONTH, -1);
+    }
+    dates.setAdapter(
+        new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, dayLabels));
+    content.addView(dates);
+    TextView note = new TextView(this);
+    note.setTextColor(Color.LTGRAY);
+    note.setTextSize(12);
+    note.setText(
+        tr(
+            "Catch-up appears only for recordings reported by your provider.",
+            "الإعادة تظهر فقط للتسجيلات التي يؤكد مزودك توافرها."));
+    content.addView(note);
+    ListView list = new ListView(this);
+    content.addView(list, new LinearLayout.LayoutParams(-1, dp(330)));
+    AlertDialog dialog =
+        new AlertDialog.Builder(this)
+            .setTitle(channel.name + " · EPG")
+            .setView(content)
+            .setNegativeButton(tr("Close", "إغلاق"), null)
+            .create();
+    final List<Programme> programmes = new ArrayList<>();
+    dates.setOnItemSelectedListener(
+        new AdapterView.OnItemSelectedListener() {
+          public void onNothingSelected(AdapterView<?> p) {}
+
+          public void onItemSelected(AdapterView<?> p, View v, int position, long id) {
+            String selected = dayValues.get(position);
+            list.setAdapter(
+                nativeAdapter(
+                    Collections.singletonList(tr("Loading guide…", "جارٍ تحميل الدليل…"))));
+            programmes.clear();
+            workers.submit(
+                () -> {
+                  try {
+                    List<Programme> result = client.epg(channel, true, selected);
+                    main.post(
+                        () -> {
+                          if (generation != accountGeneration
+                              || destroyed
+                              || !dialog.isShowing()
+                              || dates.getSelectedItemPosition() != position) return;
+                          programmes.clear();
+                          programmes.addAll(result);
+                          List<String> labels = new ArrayList<>();
+                          java.text.SimpleDateFormat f =
+                              new java.text.SimpleDateFormat("HH:mm", Locale.getDefault());
+                          long now = System.currentTimeMillis() / 1000;
+                          for (Programme item : programmes)
+                            labels.add(
+                                f.format(new Date(item.start * 1000))
+                                    + " – "
+                                    + f.format(new Date(item.end * 1000))
+                                    + "\n"
+                                    + (item.archive
+                                        ? "↶ "
+                                        : item.start <= now && item.end > now ? "▶ " : "")
+                                    + item.title);
+                          if (labels.isEmpty())
+                            labels.add(
+                                tr(
+                                    "No guide data supplied for this date.",
+                                    "لا توجد بيانات دليل لهذا التاريخ من السيرفر."));
+                          list.setAdapter(nativeAdapter(labels));
+                        });
+                  } catch (Exception e) {
+                    main.post(
+                        () -> {
+                          if (dialog.isShowing())
+                            list.setAdapter(
+                                nativeAdapter(
+                                    Collections.singletonList(
+                                        tr("Guide unavailable: ", "الدليل غير متاح: ") + safe(e))));
+                        });
+                  }
+                });
+          }
+        });
+    list.setOnItemClickListener(
+        (p, v, position, id) -> {
+          if (position >= programmes.size()) return;
+          Programme selected = programmes.get(position);
+          if (selected.archive) {
+            new AlertDialog.Builder(this)
+                .setTitle(selected.title)
+                .setMessage(selected.description)
+                .setPositiveButton(
+                    tr("Watch catch-up", "مشاهدة الإعادة"),
+                    (d, w) -> {
+                      dialog.dismiss();
+                      startCatchup(channel, selected);
+                    })
+                .setNegativeButton(tr("Back", "رجوع"), null)
+                .show();
+          } else if (selected.start <= System.currentTimeMillis() / 1000
+              && selected.end > System.currentTimeMillis() / 1000) {
+            dialog.dismiss();
+            if (!inPlayer || archivePlaying) {
+              if (api.macMode && channel.cmd.isEmpty())
+                historyPlay("live", "item:" + channel.id, true);
+              else startPlayback(channel, "live");
+            }
+          } else
+            new AlertDialog.Builder(this)
+                .setTitle(selected.title)
+                .setMessage(
+                    selected.description.isEmpty()
+                        ? tr(
+                            "No recording is available for this programme.",
+                            "لا يتوفر تسجيل لهذا البرنامج.")
+                        : selected.description)
+                .setPositiveButton(tr("Close", "إغلاق"), null)
+                .show();
+        });
+    dialog.show();
+    if (!day.isEmpty()) {
+      int position = dayValues.indexOf(day);
+      if (position >= 0) dates.setSelection(position);
+    }
+  }
+
+  private void loadNowNext() {
+    if (!playingKind.equals("live") || archivePlaying || playing == null) return;
+    Provider client = api;
+    Provider.Item channel = playing;
+    int generation = playGeneration;
+    workers.submit(
+        () -> {
+          try {
+            List<Programme> rows = client.epg(channel, false);
+            main.post(
+                () -> {
+                  if (generation != playGeneration || !inPlayer) return;
+                  int current = Programme.current(rows, System.currentTimeMillis() / 1000);
+                  String value = "";
+                  if (current >= 0) {
+                    value = tr("Now: ", "الآن: ") + rows.get(current).title;
+                    if (current + 1 < rows.size())
+                      value += "   ·   " + tr("Next: ", "التالي: ") + rows.get(current + 1).title;
+                  }
+                  programmeText.setText(value);
+                  programmeText.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
+                });
+          } catch (Exception ignored) {
+          }
+        });
+  }
+
+  private void connectionTest() {
+    if (inPlayer && player != null) {
+      Format video = player.getVideoFormat(), audio = player.getAudioFormat();
+      String text =
+          tr("Current player connection", "اتصال المشغل الحالي")
+              + "\n"
+              + tr("Buffer: ", "التخزين المؤقت: ")
+              + Math.max(0, player.getBufferedPosition() - player.getCurrentPosition()) / 1000
+              + " s\n"
+              + (video == null
+                  ? ""
+                  : video.width + "×" + video.height + " · " + video.sampleMimeType + "\n")
+              + (audio == null ? "" : audio.sampleMimeType + "\n")
+              + tr(
+                  "Using the active playback connection; no second stream is opened.",
+                  "يُفحص الاتصال الحالي دون فتح بث ثانٍ.");
+      new AlertDialog.Builder(this)
+          .setTitle(tr("Connection test", "اختبار الاتصال"))
+          .setMessage(text)
+          .setPositiveButton(tr("Close", "إغلاق"), null)
+          .show();
+      return;
+    }
+    Provider client = api;
+    if (client == null) {
+      Toast.makeText(this, tr("Connect an account first.", "اتصل بحساب أولًا."), 0).show();
+      return;
+    }
+    Provider.Item sample = inPlayer ? playing : null;
+    AlertDialog progress =
+        new AlertDialog.Builder(this)
+            .setTitle(tr("Connection test", "اختبار الاتصال"))
+            .setMessage(
+                tr("Testing login and a stream response…", "جارٍ اختبار الدخول واستجابة بث…"))
+            .setNegativeButton(tr("Close", "إغلاق"), null)
+            .create();
+    progress.show();
+    workers.submit(
+        () -> {
+          String report;
+          long started = System.currentTimeMillis();
+          try {
+            Provider probe = client;
+            probe.categories("live");
+            long login = System.currentTimeMillis() - started;
+            Provider.Item selected = sample;
+            if (selected == null) {
+              List<Provider.Item> channels = probe.items("live", "*");
+              for (Provider.Item c : channels)
+                if (!blocked("live", c)) {
+                  selected = c;
+                  break;
+                }
+            }
+            if (selected == null)
+              throw new Exception(
+                  tr(
+                      "No unlocked channel was available to test.",
+                      "لا توجد قناة مفتوحة متاحة للاختبار."));
+            String kind = sample != null ? playingKind : "live";
+            List<String> links = probe.streams(selected, kind, prefs().getString("format", "auto"));
+            List<String> results = new ArrayList<>();
+            for (String link : links) {
+              try {
+                HttpURLConnection response =
+                    StreamConnection.open(link, probe.playbackHeaders(link), 0, 1024);
+                try {
+                  String type = response.getContentType();
+                  try (InputStream in = response.getInputStream()) {
+                    byte[] b = new byte[1024];
+                    int count = in.read(b);
+                    if (count <= 0) throw new IOException("Empty stream response");
+                    if (type != null
+                        && (type.contains("text/html") || type.contains("application/json")))
+                      results.add(
+                          formatName(link)
+                              + ": "
+                              + tr(
+                                  "Server returned a web/error response.",
+                                  "السيرفر رجع صفحة ويب أو رسالة خطأ."));
+                    else
+                      results.add(
+                          formatName(link)
+                              + ": HTTP "
+                              + response.getResponseCode()
+                              + " · "
+                              + (type == null ? "stream" : type));
+                  }
+                } finally {
+                  response.disconnect();
+                }
+              } catch (Exception e) {
+                results.add(formatName(link) + ": " + safe(e));
+              }
+            }
+            report =
+                tr("Account API accessible in ", "واجهة الاشتراك متاحة خلال ")
+                    + login
+                    + " ms\n\n"
+                    + android.text.TextUtils.join("\n", results)
+                    + "\n\n"
+                    + tr(
+                        "This checks transport response, not video decoding. No passwords or stream"
+                            + " URLs are shown.",
+                        "الاختبار يفحص استجابة الاتصال، ولا يثبت فك ترميز الفيديو. لا تظهر كلمات"
+                            + " مرور أو روابط البث.");
+          } catch (Exception e) {
+            report = tr("Connection test failed: ", "فشل اختبار الاتصال: ") + safe(e);
+          }
+          String finalReport = report;
+          main.post(
+              () -> {
+                if (destroyed || !progress.isShowing()) return;
+                progress.setMessage(finalReport);
+              });
+        });
+  }
+
+  private boolean pipActive() {
+    return Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+  }
+
+  private boolean television() {
+    return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
+        == Configuration.UI_MODE_TYPE_TELEVISION;
+  }
+
+  private void enterFloating() {
+    if (!inPlayer || player == null) return;
+    if (Build.VERSION.SDK_INT < 26
+        || television()
+        || !getPackageManager()
+            .hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+      Toast.makeText(
+              this,
+              tr(
+                  "Floating playback is available on supported Android phones and tablets.",
+                  "النافذة العائمة متاحة على هواتف وتابلت أندرويد المدعومة."),
+              1)
+          .show();
+      return;
+    }
+    try {
+      enterPictureInPictureMode(
+          new PictureInPictureParams.Builder()
+              .setAspectRatio(new android.util.Rational(16, 9))
+              .build());
+    } catch (Exception e) {
+      Toast.makeText(
+              this,
+              tr(
+                  "Floating playback is disabled or unsupported on this device.",
+                  "المشاهدة العائمة غير متاحة أو غير مسموحة على الجهاز."),
+              1)
+          .show();
+    }
+  }
+
+  @Override
+  public void onUserLeaveHint() {
+    super.onUserLeaveHint();
+    if (inPlayer
+        && !previewMode
+        && player != null
+        && player.isPlaying()
+        && prefs().getBoolean("pip", true)) enterFloating();
+  }
+
+  @Override
+  public void onPictureInPictureModeChanged(boolean active, Configuration configuration) {
+    super.onPictureInPictureModeChanged(active, configuration);
+    hidePlayerControls();
+    if (playerView != null) {
+      playerView.setUseController(!active);
+      playerView.setResizeMode(active ? AspectRatioFrameLayout.RESIZE_MODE_FIT : resizeMode());
+      if (active && player != null) player.play();
+    }
+    if (active) closeOverlay();
+    else {
+      if (inPlayer) immersivePlayer(true);
+      if (updates != null) main.post(updates::showPending);
+    }
+  }
+
+  private void startMediaSession() {
+    if (mediaSession != null) mediaSession.release();
+    mediaSession = new android.media.session.MediaSession(this, "SakanIPTV");
+    mediaSession.setCallback(
+        new android.media.session.MediaSession.Callback() {
+          @Override
+          public void onPlay() {
+            playIntent = true;
+            if (player != null) player.play();
+            else if (inPlayer) retry();
+          }
+
+          @Override
+          public void onPause() {
+            playIntent = false;
+            cancelReconnect();
+            if (player != null) player.pause();
+          }
+        });
+    mediaSession.setMetadata(
+        new android.media.MediaMetadata.Builder()
+            .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, playing.name)
+            .build());
+    mediaSession.setActive(true);
+  }
+
+  private void mediaState() {
+    if (mediaSession != null && player != null)
+      mediaSession.setPlaybackState(
+          new android.media.session.PlaybackState.Builder()
+              .setActions(
+                  android.media.session.PlaybackState.ACTION_PLAY
+                      | android.media.session.PlaybackState.ACTION_PAUSE
+                      | android.media.session.PlaybackState.ACTION_PLAY_PAUSE)
+              .setState(
+                  player.isPlaying()
+                      ? android.media.session.PlaybackState.STATE_PLAYING
+                      : android.media.session.PlaybackState.STATE_PAUSED,
+                  player.getCurrentPosition(),
+                  player.isPlaying() ? player.getPlaybackParameters().speed : 0)
+              .build());
+  }
+
+  private int errorHttp(Throwable error) {
+    for (Throwable t = error; t != null; t = t.getCause())
+      if (t instanceof StreamConnection.Status) return ((StreamConnection.Status) t).code;
+    return 0;
+  }
+
+  private boolean scheduleReconnect(String reason) {
+    long delay = ReconnectPolicy.delay(reconnectAttempt);
+    if (!playIntent || !prefs().getBoolean("smartReconnect", true) || !lastTransient || delay < 0)
+      return false;
+    remember();
+    long resume =
+        playingKind.equals("live")
+            ? 0
+            : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
+    releaseEngine();
+    int generation = playGeneration;
+    int next = ++reconnectAttempt;
+    playerState.setText(tr("Reconnecting ", "إعادة الاتصال ") + next + "/3 · " + reason);
+    reconnectTask =
+        () -> {
+          if (generation != playGeneration || !inPlayer || destroyed) return;
+          if (archivePlaying && archivedProgramme != null) {
+            beginCatchup(playing, archivedProgramme, false);
+          } else beginPlayback(playing, playingKind, resume, false);
+        };
+    main.postDelayed(reconnectTask, delay);
+    return true;
+  }
+
+  private void cancelReconnect() {
+    if (reconnectTask != null) main.removeCallbacks(reconnectTask);
+    reconnectTask = null;
+    if (stallTask != null) main.removeCallbacks(stallTask);
+    stallTask = null;
+    if (stableTask != null) main.removeCallbacks(stableTask);
+    stableTask = null;
+  }
+
+  private void openAttempt() {
+    if (playingKind.equals("live")) {
+      openResolvedAttempt(null);
+      return;
+    }
+    releaseEngine();
+    if (!inPlayer || attempt >= urls.size()) return;
+    if (streamLoading != null) streamLoading.setVisibility(View.VISIBLE);
+    Provider client = api;
+    String url = urls.get(attempt);
+    int generation = playGeneration, index = attempt;
+    playerState.setText(tr("Checking media response…", "جارٍ فحص استجابة الفيديو…"));
+    workers.submit(
+        () -> {
+          try {
+            String mime = PlaybackProbe.inspect(url, client.playbackHeaders(url));
+            main.post(
+                () -> {
+                  if (generation == playGeneration && index == attempt && inPlayer && !destroyed)
+                    openResolvedAttempt(mime);
+                });
+          } catch (Exception e) {
+            main.post(
+                () -> {
+                  if (generation != playGeneration || index != attempt || !inPlayer || destroyed)
+                    return;
+                  if (streamLoading != null) streamLoading.setVisibility(View.GONE);
+                  lastTransient =
+                      !(e instanceof PlaybackProbe.NotVideo)
+                          && ReconnectPolicy.transientHttp(
+                              e instanceof StreamConnection.Status
+                                  ? ((StreamConnection.Status) e).code
+                                  : 0);
+                  failed(
+                      e instanceof PlaybackProbe.NotVideo
+                          ? tr(
+                              "The provider returned a web/error page instead of video. Check the"
+                                  + " subscription or ask the provider about this title.",
+                              "المزوّد رجع صفحة ويب أو خطأ بدل الفيديو. راجع الاشتراك أو تواصل مع"
+                                  + " المزوّد بخصوص هذا العنوان.")
+                          : safe(e));
+                });
+          }
+        });
+  }
+
+  private void openResolvedAttempt(String detectedMime) {
+    releaseEngine();
+    if (!inPlayer || attempt >= urls.size()) return;
+    if (streamLoading != null) streamLoading.setVisibility(View.GONE);
+    String url = urls.get(attempt);
+    int current = playGeneration;
+    int thisAttempt = attempt;
+    seekApplied = false;
+    playerReady = false;
+    playerState.setText(
+        l("جارٍ الاتصال · ")
+            + formatName(url)
+            + l(" · محاولة ")
+            + (attempt + 1)
+            + " / "
+            + urls.size());
+    DefaultExtractorsFactory extractors =
+        new DefaultExtractorsFactory()
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                    | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
+    DefaultMediaSourceFactory sources =
+        new DefaultMediaSourceFactory(() -> new StreamDataSource(api), extractors);
+    BufferProfile buffering = BufferProfile.of(prefs().getString("bufferProfile", "balanced"));
+    DefaultLoadControl loadControl =
+        new DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                buffering.minimum, buffering.maximum, buffering.start, buffering.rebuffer)
+            .setTargetBufferBytes(64 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build();
+    player =
+        new ExoPlayer.Builder(
+                this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(sources)
+            .build();
+    playerView.setPlayer(player);
+    player.setAudioAttributes(
+        new AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build(),
+        true);
+    player.setPlaybackSpeed(playingKind.equals("live") && !archivePlaying ? 1f : currentSpeed());
+    player.addListener(
+        new Player.Listener() {
+          @Override
+          public void onPlaybackStateChanged(int state) {
+            if (current != playGeneration || thisAttempt != attempt) return;
+            if (state == Player.STATE_READY) {
+              clearWatchdog();
+              if (stallTask != null) main.removeCallbacks(stallTask);
+              playerReady = true;
+              if (playingKind.equals("live") && !archivePlaying)
+                channelRecall.ready(key("live", playing));
+              if (!seekApplied) {
+                seekApplied = true;
+                if (initialSeek > 0
+                    && !playingKind.equals("live")
+                    && player.isCurrentMediaItemSeekable()) {
+                  long duration = player.getDuration();
+                  if (duration <= 0 || initialSeek < duration - 10000) player.seekTo(initialSeek);
+                }
+                loadNowNext();
+              }
+              remember();
+              if (previewMode) historyChanged();
+              mediaState();
+              playerState.setText(
+                  formatName(url)
+                      + " • "
+                      + (archivePlaying
+                          ? tr("Catch-up", "إعادة")
+                          : playingKind.equals("live")
+                              ? tr("Live stream", "بث مباشر")
+                              : tr("Playback", "تشغيل")));
+              if (stableTask != null) main.removeCallbacks(stableTask);
+              stableTask =
+                  () -> {
+                    if (current == playGeneration && inPlayer) reconnectAttempt = 0;
+                  };
+              main.postDelayed(stableTask, 60000);
+            } else if (state == Player.STATE_BUFFERING
+                && playerReady
+                && player.getPlayWhenReady()) {
+              if (stallTask != null) main.removeCallbacks(stallTask);
+              stallTask =
+                  () -> {
+                    if (current == playGeneration
+                        && inPlayer
+                        && player != null
+                        && player.getPlaybackState() == Player.STATE_BUFFERING
+                        && player.getPlayWhenReady()) {
+                      lastTransient = true;
+                      failed(tr("Stream stalled", "توقف وصول البث"));
+                    }
+                  };
+              main.postDelayed(stallTask, 20000);
+            } else if (state == Player.STATE_ENDED) {
+              if (playingKind.equals("live") && !archivePlaying) {
+                lastTransient = true;
+                failed(tr("Live stream ended unexpectedly", "البث المباشر توقف بشكل غير متوقع"));
+              } else {
+                remember();
+                historyChanged();
+              }
+            }
+          }
+
+          @Override
+          public void onPlayWhenReadyChanged(boolean value, int reason) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) playIntent = value;
+          }
+
+          @Override
+          public void onIsPlayingChanged(boolean value) {
+            mediaState();
+          }
+
+          @Override
+          public void onPlayerError(PlaybackException error) {
+            if (current != playGeneration || thisAttempt != attempt || !inPlayer) return;
+            lastTransient =
+                error.errorCode >= 2000
+                    && error.errorCode < 3000
+                    && ReconnectPolicy.transientHttp(errorHttp(error));
+            failed(diagnose(error));
+          }
+        });
+    MediaItem.Builder media = new MediaItem.Builder().setUri(url);
+    String mime = detectedMime == null ? Provider.mime(url) : detectedMime;
+    if (mime != null) media.setMimeType(mime);
+    player.setMediaItem(media.build());
+    player.prepare();
+    showPlayerControls();
+    if (playIntent && (foreground || pipActive())) player.play();
+    watchdog =
+        () -> {
+          if (inPlayer
+              && current == playGeneration
+              && thisAttempt == attempt
+              && player != null
+              && player.getPlaybackState() != Player.STATE_READY
+              && player.getPlayWhenReady()) {
+            lastTransient = true;
+            failed(l("انتهت مهلة بدء البث · TIMEOUT"));
+          }
+        };
+    main.postDelayed(watchdog, 22000);
+  }
+
+  private String formatName(String url) {
+    String mime = Provider.mime(url);
+    return mime == null
+        ? (playingKind.equals("live") ? l("MPEG-TS / مباشر") : l("فيديو"))
+        : mime.contains("mpegURL") ? "HLS" : "DASH";
+  }
+
+  private void failed(String reason) {
+    remember();
+    clearWatchdog();
+    if (stableTask != null) main.removeCallbacks(stableTask);
+    if (stallTask != null) main.removeCallbacks(stallTask);
+    failures.add(formatName(urls.get(attempt)) + ": " + reason);
+    if (attempt + 1 < urls.size()) {
+      attempt++;
+      openAttempt();
+      return;
+    }
+    if (scheduleReconnect(reason)) return;
+    releaseEngine();
+    if (pipActive()) {
+      playerState.setText(reason);
+      return;
+    }
+    if (showingFailure || isFinishing()) return;
+    showingFailure = true;
+    playerState.setText(l("تعذر بدء البث"));
+    String message =
+        reason
+            + "\n\n"
+            + android.text.TextUtils.join("\n", failures)
+            + l(
+                "\n\n"
+                    + "لم نتمكن من تشغيل الصيغ المتاحة. جرّب قناة أخرى؛ لو تكرر نفس الكود ابعت صورة"
+                    + " الرسالة.");
+    new AlertDialog.Builder(this)
+        .setTitle(l("تشخيص التشغيل"))
+        .setMessage(message)
+        .setPositiveButton(
+            l("إعادة الاتصال"),
+            (d, w) -> {
+              showingFailure = false;
+              retry();
+            })
+        .setNeutralButton(
+            l("الصيغة"),
+            (d, w) -> {
+              showingFailure = false;
+              chooseFormat();
+            })
+        .setNegativeButton(
+            l("رجوع"),
+            (d, w) -> {
+              showingFailure = false;
+              stopPlayer();
+            })
+        .setOnCancelListener(
+            d -> {
+              showingFailure = false;
+              stopPlayer();
+            })
+        .show();
+  }
+
+  private String diagnose(PlaybackException e) {
+    int status = 0;
+    for (Throwable t = e; t != null; t = t.getCause())
+      if (t instanceof StreamConnection.Status) {
+        status = ((StreamConnection.Status) t).code;
+        break;
+      }
+    String code = e.getErrorCodeName();
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof java.net.UnknownHostException)
+        return l("تعذر العثور على عنوان سيرفر البث · DNS · ") + code;
+      if (t instanceof java.net.SocketTimeoutException)
+        return l("السيرفر لم يرسل بيانات في المهلة المحددة · TIMEOUT · ") + code;
+      if (t instanceof javax.net.ssl.SSLException)
+        return l(ConnectionDiagnostics.tls(e)) + " · TLS · " + code;
+    }
+    if (status != 0) {
+      String message = l(ConnectionDiagnostics.http(status));
+      return message + " · HTTP " + status + " · " + code;
+    }
+    if (e.errorCode >= 4000 && e.errorCode < 6000)
+      return l("ترميز الصوت أو الفيديو تعذر تشغيله على الجهاز · ") + code;
+    if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+        || e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+      return l("رد السيرفر ليس صيغة فيديو مدعومة أو البث غير صالح · ") + code;
+    if (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+      return l("مهلة الاتصال انتهت · ") + code;
+    if (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+      return l("تعذر الاتصال بعنوان البث · ") + code;
+    return l("تعذر قراءة أو تشغيل البث · ") + code;
+  }
+
+  private void retry() {
+    if (archivePlaying && archivedProgramme != null) {
+      startCatchup(playing, archivedProgramme);
+      return;
+    }
+    Provider.Item item = playing;
+    String kind = playingKind;
+    if (api != null && api.macMode) {
+      Provider client = api;
+      int g = playGeneration;
+      playerState.setText(l("تجديد جلسة MAC…"));
+      workers.submit(
+          () -> {
+            try {
+              client.login();
+              main.post(
+                  () -> {
+                    if (g == playGeneration && inPlayer) startPlayback(item, kind);
+                  });
+            } catch (Exception e) {
+              main.post(
+                  () -> {
+                    if (g == playGeneration && inPlayer)
+                      new AlertDialog.Builder(this)
+                          .setMessage(safe(e))
+                          .setPositiveButton(l("رجوع"), (d, w) -> stopPlayer())
+                          .show();
+                  });
+            }
+          });
+    } else startPlayback(item, kind);
+  }
+
+  private void chooseFormat() {
+    if (archivePlaying) {
+      Toast.makeText(
+              this,
+              tr(
+                  "Catch-up format is supplied by your provider.",
+                  "صيغة الإعادة يحددها مزود الخدمة."),
+              1)
+          .show();
+      return;
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(l("صيغة البث المفضلة"))
+        .setItems(
+            new String[] {l("تلقائي · HLS ثم TS"), l("HLS أولًا"), l("MPEG-TS أولًا")},
+            (d, w) -> {
+              prefs().edit().putString("format", new String[] {"auto", "hls", "ts"}[w]).apply();
+              retry();
+            })
+        .show();
+  }
+
+  private CatalogLayout layout(String kind) {
+    return new CatalogLayout(
+        getSharedPreferences("library_layout", 0).getString(accountKey() + ":" + kind, "{}"));
+  }
+
+  private void saveLayout(String kind, CatalogLayout value) {
+    getSharedPreferences("library_layout", 0)
+        .edit()
+        .putString(accountKey() + ":" + kind, value.toString())
+        .apply();
+    emit("libraryReset", new JSONObject());
+    historyChanged();
+    favoriteChannelsChanged();
+  }
+
+  private boolean hidden(String kind, Provider.Item item) {
+    return hidden(layout(kind), item);
+  }
+
+  private boolean hidden(CatalogLayout value, Provider.Item item) {
+    return value.hidden(true, item.category)
+        || value.hidden(false, (item.folder ? "folder:" : "item:") + item.id);
+  }
+
+  private List<Provider.Item> arrange(String kind, List<Provider.Item> items) {
+    LinkedHashMap<String, Provider.Item> mapped = new LinkedHashMap<>();
+    for (Provider.Item i : items) mapped.put((i.folder ? "folder:" : "item:") + i.id, i);
+    List<Provider.Item> out = new ArrayList<>();
+    for (String id : layout(kind).ordered(false, mapped.keySet())) out.add(mapped.get(id));
+    return out;
+  }
+
+  private interface ChannelsReady {
+    void run(List<Provider.Item> channels);
+  }
+
+  private void ensureLiveChannels(ChannelsReady ready) {
+    if (!inPlayer || !playingKind.equals("live") || api == null) return;
+    if (cache.containsKey("live:*")) {
+      ready.run(visibleChannels());
+      return;
+    }
+    if (loadingLiveChannels) return;
+    loadingLiveChannels = true;
+    Provider client = api;
+    int accountId = accountGeneration, playId = playGeneration;
+    Toast.makeText(this, tr("Loading channels…", "جارٍ تحميل القنوات…"), 0).show();
+    workers.submit(
+        () -> {
+          try {
+            List<Provider.Item> list = client.items("live", "*");
+            main.post(
+                () -> {
+                  if (accountId != accountGeneration || destroyed) return;
+                  loadingLiveChannels = false;
+                  cache.put("live:*", list);
+                  for (Provider.Item item : list) store.put(key("live", item), item);
+                  if (inPlayer && playId == playGeneration && playingKind.equals("live"))
+                    ready.run(visibleChannels());
+                });
+          } catch (Exception e) {
+            main.post(
+                () -> {
+                  if (accountId != accountGeneration || destroyed) return;
+                  loadingLiveChannels = false;
+                  Toast.makeText(this, safe(e), 1).show();
+                });
+          }
+        });
+  }
+
+  private void switchChannel(int direction) {
+    ensureLiveChannels(
+        live -> {
+          List<String> ids = new ArrayList<>();
+          for (Provider.Item item : live) ids.add(item.id);
+          int at = ChannelNavigator.adjacent(ids, playing == null ? "" : playing.id, direction);
+          if (at < 0) {
+            Toast.makeText(
+                    this,
+                    tr(
+                        "No visible unlocked channels are available.",
+                        "لا توجد قنوات ظاهرة ومفتوحة متاحة."),
+                    0)
+                .show();
+            return;
+          }
+          Provider.Item next = live.get(at);
+          if (playing == null || !next.id.equals(playing.id) || archivePlaying) {
+            closeOverlay();
+            startPlayback(next, "live");
+          }
+        });
+  }
+
+  private List<Provider.Item> visibleChannels() {
+    List<Provider.Item> source = cache.get("live:*");
+    List<Provider.Item> out = new ArrayList<>();
+    if (source != null) {
+      CatalogLayout value = layout("live");
+      for (Provider.Item i : arrange("live", source))
+        if (!hidden(value, i) && !blocked("live", i)) out.add(i);
+    }
+    return out;
+  }
+
+  private void previousChannel() {
+    Provider.Item item = store.get(channelRecall.previous());
+    if (item == null || hidden("live", item)) {
+      Toast.makeText(
+              this,
+              tr(
+                  "No previous visible channel yet. Play two channels first.",
+                  "لا توجد قناة سابقة ظاهرة. شغّل قناتين أولًا."),
+              1)
+          .show();
+      return;
+    }
+    startPlayback(item, "live");
+  }
+
+  private float currentSpeed() {
+    try {
+      float value = Float.parseFloat(prefs().getString("playbackSpeed", "1"));
+      return value >= 0.5f && value <= 2f ? value : 1f;
+    } catch (Exception e) {
+      return 1f;
+    }
+  }
+
+  private void chooseSpeed() {
+    float[] values = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
+    String[] labels = new String[values.length];
+    int selected = 2;
+    for (int i = 0; i < values.length; i++) {
+      labels[i] = values[i] + "x";
+      if (values[i] == currentSpeed()) selected = i;
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Playback speed", "سرعة التشغيل"))
+        .setSingleChoiceItems(
+            labels,
+            selected,
+            (d, w) -> {
+              prefs().edit().putString("playbackSpeed", String.valueOf(values[w])).apply();
+              if (player != null) player.setPlaybackSpeed(values[w]);
+              mediaState();
+              d.dismiss();
+            })
+        .setNegativeButton(tr("Close", "إغلاق"), null)
+        .show();
+  }
+
+  private void chooseSleepTimer() {
+    int[] minutes = {0, 15, 30, 45, 60, 90};
+    String[] labels = new String[minutes.length];
+    labels[0] = tr("Off", "إيقاف");
+    for (int i = 1; i < minutes.length; i++) labels[i] = minutes[i] + " " + tr("minutes", "دقيقة");
+    int selected = 0;
+    if (sleepDeadlineMs > System.currentTimeMillis()) {
+      long remaining = (sleepDeadlineMs - System.currentTimeMillis() + 59999) / 60000;
+      for (int i = 1; i < minutes.length; i++)
+        if (remaining <= minutes[i]) {
+          selected = i;
+          break;
+        }
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Sleep timer", "مؤقت النوم"))
+        .setSingleChoiceItems(
+            labels,
+            selected,
+            (d, w) -> {
+              setSleepTimer(minutes[w]);
+              d.dismiss();
+            })
+        .setNegativeButton(tr("Close", "إغلاق"), null)
+        .show();
+  }
+
+  private void setSleepTimer(int minutes) {
+    if (sleepTask != null) main.removeCallbacks(sleepTask);
+    sleepTask = null;
+    sleepDeadlineMs = 0;
+    if (minutes <= 0) {
+      Toast.makeText(this, tr("Sleep timer off", "تم إيقاف مؤقت النوم"), 0).show();
+      return;
+    }
+    sleepDeadlineMs = System.currentTimeMillis() + minutes * 60000L;
+    sleepTask =
+        () -> {
+          sleepTask = null;
+          sleepDeadlineMs = 0;
+          playIntent = false;
+          if (player != null) player.pause();
+          mediaState();
+          Toast.makeText(this, tr("Sleep timer stopped playback", "أوقف مؤقت النوم التشغيل"), 1)
+              .show();
+        };
+    main.postDelayed(sleepTask, minutes * 60000L);
+    Toast.makeText(
+            this,
+            tr("Playback stops in ", "سيتوقف التشغيل بعد ")
+                + minutes
+                + " "
+                + tr("minutes", "دقيقة"),
+            0)
+        .show();
+  }
+
+  private void openExternalPlayer() {
+    if (urls == null || attempt < 0 || attempt >= urls.size()) {
+      Toast.makeText(this, tr("Wait for the stream to load first.", "انتظر تحميل البث أولًا."), 0)
+          .show();
+      return;
+    }
+    String url = urls.get(attempt);
+    remember();
+    playIntent = false;
+    if (player != null) player.pause();
+    mediaState();
+    Intent intent = new Intent(Intent.ACTION_VIEW);
+    String mime = Provider.mime(url);
+    intent.setDataAndType(android.net.Uri.parse(url), mime == null ? "video/*" : mime);
+    if (playing != null) intent.putExtra("title", playing.name);
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try {
+      startActivity(Intent.createChooser(intent, tr("Open in external player", "فتح بمشغل خارجي")));
+    } catch (ActivityNotFoundException e) {
+      Toast.makeText(
+              this,
+              tr(
+                  "No external player app was found. Install VLC or MX Player.",
+                  "لم يتم العثور على مشغل خارجي. ثبّت VLC أو MX Player."),
+              1)
+          .show();
+    }
+  }
+
+  private static final String[] BACKUP_PREF_FILES = {
+    "options",
+    "favorites",
+    "favorite_items",
+    "history",
+    "watch_progress",
+    "library_layout",
+    "parental",
+    "updater"
+  };
+
+  private JSONObject backupPayload() throws Exception {
+    JSONObject payload = new JSONObject();
+    payload
+        .put("format", "sakan-backup-payload")
+        .put("version", 1)
+        .put("exportedAt", System.currentTimeMillis());
+    payload.put("accounts", new JSONArray(accounts.toString()));
+    JSONObject allPrefs = new JSONObject();
+    for (String file : BACKUP_PREF_FILES) {
+      JSONObject entries = new JSONObject();
+      for (Map.Entry<String, ?> entry : getSharedPreferences(file, 0).getAll().entrySet()) {
+        if (file.equals("updater") && !entry.getKey().equals("repository")) continue;
+        Object value = entry.getValue();
+        JSONObject encoded = new JSONObject();
+        if (value instanceof String) encoded.put("t", "s").put("v", value);
+        else if (value instanceof Boolean) encoded.put("t", "b").put("v", value);
+        else if (value instanceof Set) {
+          JSONArray array = new JSONArray();
+          for (Object item : (Set<?>) value) array.put(String.valueOf(item));
+          encoded.put("t", "ss").put("v", array);
+        } else continue;
+        entries.put(entry.getKey(), encoded);
+      }
+      allPrefs.put(file, entries);
+    }
+    payload.put("prefs", allPrefs);
+    return payload;
+  }
+
+  private void restoreBackup(JSONObject payload) throws Exception {
+    if (!"sakan-backup-payload".equals(payload.optString("format"))
+        || payload.optInt("version", 0) != 1)
+      throw new Exception("هذا الملف ليس نسخة احتياطية صالحة من Sakan IPTV");
+    JSONArray restoredAccounts = payload.optJSONArray("accounts");
+    if (restoredAccounts == null)
+      throw new Exception("هذا الملف ليس نسخة احتياطية صالحة من Sakan IPTV");
+    for (int i = 0; i < restoredAccounts.length(); i++) {
+      JSONObject item = restoredAccounts.optJSONObject(i);
+      if (item == null
+          || item.optString("key").isEmpty()
+          || item.optString("url").isEmpty()
+          || !Arrays.asList("XTREAM", "MAC", "M3U").contains(item.optString("mode")))
+        throw new Exception("هذا الملف ليس نسخة احتياطية صالحة من Sakan IPTV");
+      new Provider(new JSONObject(item.toString()));
+    }
+    JSONObject allPrefs = payload.optJSONObject("prefs");
+    if (inPlayer) stopPlayer();
+    accounts = new JSONArray(restoredAccounts.toString());
+    persist();
+    if (allPrefs != null)
+      for (String file : BACKUP_PREF_FILES) {
+        JSONObject entries = allPrefs.optJSONObject(file);
+        if (entries == null) continue;
+        android.content.SharedPreferences.Editor editor = getSharedPreferences(file, 0).edit();
+        editor.clear();
+        Iterator<String> keys = entries.keys();
+        while (keys.hasNext()) {
+          String key = keys.next();
+          JSONObject encoded = entries.optJSONObject(key);
+          if (encoded == null) continue;
+          if (file.equals("updater") && !key.equals("repository")) continue;
+          String type = encoded.optString("t");
+          if (type.equals("s")) editor.putString(key, encoded.optString("v"));
+          else if (type.equals("b")) editor.putBoolean(key, encoded.optBoolean("v"));
+          else if (type.equals("ss")) {
+            JSONArray array = encoded.optJSONArray("v");
+            Set<String> set = new HashSet<>();
+            if (array != null) for (int i = 0; i < array.length(); i++) set.add(array.optString(i));
+            editor.putStringSet(key, set);
+          }
+        }
+        editor.apply();
+      }
+    accountGeneration++;
+    api = null;
+    account = null;
+    cache.clear();
+    store.clear();
+    artwork.clear();
+    channelRecall.clear();
+    applyNativeLocale();
+    applyDeviceMode();
+    if (updates != null)
+      updates.configure(
+          getSharedPreferences("updater", 0).getString("repository", updates.repository()),
+          updates.automatic());
+    state();
+    JSONObject selected = find(prefs().getString("selected", ""));
+    if (selected != null && !deviceMode().isEmpty()) connect(selected, false);
+    else {
+      emit("disconnected", new JSONObject());
+      historyChanged();
+      favoriteChannelsChanged();
+    }
+  }
+
+  private EditText backupPasswordField(String hint) {
+    EditText field = new EditText(this);
+    field.setHint(l(hint));
+    field.setSingleLine(true);
+    field.setInputType(
+        android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    return field;
+  }
+
+  private void promptBackup(boolean export) {
+    LinearLayout layout = new LinearLayout(this);
+    layout.setOrientation(LinearLayout.VERTICAL);
+    int padding = dp(20);
+    layout.setPadding(padding, dp(8), padding, 0);
+    TextView note = new TextView(this);
+    note.setText(
+        l(
+            export
+                ? "ستُحفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور تختارها. احتفظ بها،"
+                      + " فلا يمكن استعادة الملف بدونها."
+                : "اختر ملف النسخة الاحتياطية ثم أدخل كلمة المرور التي حُفظ بها. سيتم استبدال"
+                      + " الحسابات والإعدادات الحالية."));
+    layout.addView(note);
+    EditText password = backupPasswordField("كلمة مرور النسخة الاحتياطية");
+    layout.addView(password);
+    EditText confirm = export ? backupPasswordField("تأكيد كلمة المرور") : null;
+    if (confirm != null) layout.addView(confirm);
+    new AlertDialog.Builder(this)
+        .setTitle(l(export ? "تصدير نسخة احتياطية مشفرة" : "استيراد نسخة احتياطية"))
+        .setView(layout)
+        .setPositiveButton(
+            l(export ? "اختيار مكان الحفظ" : "اختيار الملف"),
+            (dialog, which) -> {
+              String value = password.getText().toString();
+              if (value.length() < 6) {
+                Toast.makeText(this, l("اختر كلمة مرور للنسخة الاحتياطية من 6 أحرف على الأقل"), 1)
+                    .show();
+                return;
+              }
+              if (export && !value.equals(confirm.getText().toString())) {
+                Toast.makeText(this, l("كلمتا المرور غير متطابقتين"), 1).show();
+                return;
+              }
+              pendingBackupPassphrase = value.toCharArray();
+              Intent intent;
+              if (export) {
+                intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("application/octet-stream");
+                intent.putExtra(Intent.EXTRA_TITLE, "sakan-backup.sakanbackup");
+              } else {
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+              }
+              try {
+                startActivityForResult(
+                    intent, export ? REQUEST_EXPORT_BACKUP : REQUEST_IMPORT_BACKUP);
+              } catch (ActivityNotFoundException e) {
+                java.util.Arrays.fill(pendingBackupPassphrase, '\0');
+                pendingBackupPassphrase = null;
+                Toast.makeText(
+                        this, l("لا يوجد تطبيق ملفات على هذا الجهاز لاختيار النسخة الاحتياطية"), 1)
+                    .show();
+              }
+            })
+        .setNegativeButton(l("إلغاء"), null)
+        .show();
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    boolean export = requestCode == REQUEST_EXPORT_BACKUP;
+    if (!export && requestCode != REQUEST_IMPORT_BACKUP) return;
+    char[] passphrase = pendingBackupPassphrase;
+    pendingBackupPassphrase = null;
+    if (resultCode != RESULT_OK || data == null || data.getData() == null || passphrase == null) {
+      if (passphrase != null) java.util.Arrays.fill(passphrase, '\0');
+      return;
+    }
+    android.net.Uri uri = data.getData();
+    workers.submit(
+        () -> {
+          try {
+            if (export) {
+              String envelope = BackupCrypto.encrypt(passphrase, backupPayload().toString());
+              try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new Exception("تعذر كتابة ملف النسخة الاحتياطية");
+                out.write(envelope.getBytes("UTF-8"));
+              }
+              main.post(
+                  () -> {
+                    if (!destroyed)
+                      Toast.makeText(this, l("تم حفظ النسخة الاحتياطية المشفرة"), 1).show();
+                  });
+            } else {
+              String envelope;
+              try (InputStream in = getContentResolver().openInputStream(uri);
+                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                if (in == null) throw new Exception("تعذر قراءة ملف النسخة الاحتياطية");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                  out.write(buffer, 0, count);
+                  if (out.size() > 32 * 1024 * 1024)
+                    throw new Exception("ملف النسخة الاحتياطية أكبر من الحد المدعوم");
+                }
+                envelope = out.toString("UTF-8");
+              }
+              JSONObject payload = new JSONObject(BackupCrypto.decrypt(passphrase, envelope));
+              main.post(
+                  () -> {
+                    try {
+                      if (destroyed) return;
+                      restoreBackup(payload);
+                      Toast.makeText(this, l("تمت استعادة النسخة الاحتياطية"), 1).show();
+                    } catch (Exception e) {
+                      Toast.makeText(
+                              this,
+                              l(
+                                  e.getMessage() == null
+                                      ? "تعذرت استعادة النسخة الاحتياطية"
+                                      : e.getMessage()),
+                              1)
+                          .show();
+                    }
+                  });
+            }
+          } catch (Exception e) {
+            String message = e.getMessage();
+            main.post(
+                () -> {
+                  if (!destroyed)
+                    Toast.makeText(
+                            this, l(message == null ? "تعذرت عملية النسخة الاحتياطية" : message), 1)
+                        .show();
+                });
+          } finally {
+            java.util.Arrays.fill(passphrase, '\0');
+          }
+        });
+  }
+
+  private void chooseBuffer() {
+    String[] ids = {"fast", "balanced", "stable"};
+    int selected =
+        Arrays.asList(ids)
+            .indexOf(BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id);
+    new AlertDialog.Builder(this)
+        .setTitle(
+            tr("Buffering · applies to the next stream", "التخزين المؤقت · يُطبق على البث التالي"))
+        .setSingleChoiceItems(
+            new String[] {
+              tr("Fast · shorter wait", "سريع · انتظار أقل"),
+              tr("Balanced · recommended", "متوازن · موصى به"),
+              tr("Stable · longer buffer and wait", "ثبات · تخزين وانتظار أطول")
+            },
+            selected,
+            (d, w) -> {
+              prefs().edit().putString("bufferProfile", ids[w]).apply();
+              state();
+              d.dismiss();
+            })
+        .setNegativeButton(tr("Close", "إغلاق"), null)
+        .show();
+  }
+
+  private void chooseTrack(int type) {
+    final ExoPlayer engine = player;
+    if (engine == null) return;
+    List<String> labels = new ArrayList<>();
+    List<Tracks.Group> groups = new ArrayList<>();
+    List<Integer> indices = new ArrayList<>();
+    labels.add(tr("Automatic", "تلقائي"));
+    if (type == C.TRACK_TYPE_TEXT) labels.add(tr("Off", "إيقاف"));
+    int base = labels.size(),
+        selected = engine.getTrackSelectionParameters().disabledTrackTypes.contains(type) ? 1 : 0;
+    boolean hasOverride = false;
+    for (TrackSelectionOverride override : engine.getTrackSelectionParameters().overrides.values())
+      if (override.getType() == type) hasOverride = true;
+    for (Tracks.Group group : engine.getCurrentTracks().getGroups())
+      if (group.getType() == type)
+        for (int i = 0; i < group.length; i++)
+          if (group.isTrackSupported(i)) {
+            Format f = group.getTrackFormat(i);
+            String language =
+                f.language == null || f.language.equals("und")
+                    ? tr("Unknown language", "لغة غير محددة")
+                    : new Locale(f.language).getDisplayLanguage(new Locale(language()));
+            String name =
+                (f.label == null || f.label.isEmpty() ? language : f.label + " · " + language);
+            if (f.channelCount > 0) name += " · " + f.channelCount + tr(" ch", " قنوات");
+            if (f.sampleMimeType != null) name += " · " + f.sampleMimeType;
+            name += " · " + (groups.size() + 1);
+            labels.add(name);
+            groups.add(group);
+            indices.add(i);
+            if (hasOverride && group.isTrackSelected(i)) selected = labels.size() - 1;
+          }
+    if (groups.isEmpty()) {
+      new AlertDialog.Builder(this)
+          .setTitle(
+              type == C.TRACK_TYPE_AUDIO
+                  ? tr("Audio track", "المسار الصوتي")
+                  : tr("Subtitles", "الترجمة"))
+          .setMessage(
+              tr(
+                  "No supported tracks were supplied yet. Try again after playback starts."
+                      + " Available languages depend on the stream.",
+                  "لم تصل مسارات مدعومة حتى الآن. جرّب بعد بدء التشغيل. اللغات المتاحة يحددها"
+                      + " البث."))
+          .setPositiveButton(tr("Close", "إغلاق"), null)
+          .show();
+      return;
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(
+            type == C.TRACK_TYPE_AUDIO
+                ? tr("Audio track", "المسار الصوتي")
+                : tr("Subtitles", "الترجمة"))
+        .setSingleChoiceItems(
+            labels.toArray(new String[0]),
+            selected,
+            (d, w) -> {
+              if (player != engine) {
+                d.dismiss();
+                return;
+              }
+              TrackSelectionParameters.Builder parameters =
+                  engine
+                      .getTrackSelectionParameters()
+                      .buildUpon()
+                      .clearOverridesOfType(type)
+                      .setTrackTypeDisabled(type, type == C.TRACK_TYPE_TEXT && w == 1);
+              if (w >= base) {
+                Tracks.Group group = groups.get(w - base);
+                boolean present = false;
+                for (Tracks.Group now : engine.getCurrentTracks().getGroups())
+                  if (now.getMediaTrackGroup().equals(group.getMediaTrackGroup())) present = true;
+                if (!present) {
+                  d.dismiss();
+                  chooseTrack(type);
+                  return;
+                }
+                parameters.addOverride(
+                    new TrackSelectionOverride(group.getMediaTrackGroup(), indices.get(w - base)));
+              }
+              engine.setTrackSelectionParameters(parameters.build());
+              d.dismiss();
+            })
+        .setNegativeButton(tr("Cancel", "إلغاء"), null)
+        .show();
+  }
+
+  private void organizeMenu() {
+    if (api == null) {
+      Toast.makeText(this, tr("Connect an account first.", "اتصل بحساب أولًا."), 0).show();
+      return;
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Organize channels and categories", "ترتيب القنوات والباقات"))
+        .setItems(
+            new String[] {
+              tr("Live TV", "البث المباشر"), tr("Movies", "الأفلام"), tr("Series", "المسلسلات")
+            },
+            (d, w) -> {
+              String kind = new String[] {"live", "vod", "series"}[w];
+              if (kind.equals("series") && (api.macMode || api.m3uMode)) {
+                Toast.makeText(this, l("المسلسلات متاحة حاليًا لحسابات Xtream"), 1).show();
+                return;
+              }
+              new AlertDialog.Builder(this)
+                  .setTitle(tr("Organize", "ترتيب"))
+                  .setItems(
+                      new String[] {
+                        tr("Categories", "الباقات"),
+                        kind.equals("live") ? tr("Channels", "القنوات") : tr("Titles", "العناوين")
+                      },
+                      (dialog, n) -> loadLayoutEditor(kind, n == 0))
+                  .show();
+            })
+        .setNegativeButton(tr("Close", "إغلاق"), null)
+        .show();
+  }
+
+  private void loadLayoutEditor(String kind, boolean categories) {
+    Provider client = api;
+    int generation = accountGeneration;
+    AlertDialog progress =
+        new AlertDialog.Builder(this)
+            .setMessage(tr("Loading your library…", "جارٍ تحميل مكتبتك…"))
+            .setNegativeButton(tr("Cancel", "إلغاء"), null)
+            .create();
+    progress.show();
+    workers.submit(
+        () -> {
+          try {
+            LinkedHashMap<String, String> rows = new LinkedHashMap<>();
+            if (categories) {
+              rows.putAll(client.categories(kind));
+              rows.remove("*");
+            } else {
+              List<Provider.Item> items = cache.get(kind + ":*");
+              if (items == null) items = client.items(kind, "*");
+              for (Provider.Item item : items)
+                rows.put((item.folder ? "folder:" : "item:") + item.id, item.name);
+            }
+            main.post(
+                () -> {
+                  if (generation != accountGeneration || destroyed || !progress.isShowing()) return;
+                  progress.dismiss();
+                  editLayout(kind, categories, rows, generation);
+                });
+          } catch (Exception e) {
+            main.post(
+                () -> {
+                  if (progress.isShowing()) {
+                    progress.dismiss();
+                    Toast.makeText(this, safe(e), 1).show();
+                  }
+                });
+          }
+        });
+  }
+
+  private void editLayout(
+      String kind, boolean categories, LinkedHashMap<String, String> names, int generation) {
+    CatalogLayout value = layout(kind);
+    LinearLayout content = new LinearLayout(this);
+    content.setOrientation(1);
+    content.setPadding(dp(10), dp(6), dp(10), dp(6));
+    EditText query = new EditText(this);
+    query.setSingleLine(true);
+    query.setHint(tr("Search · tap a row to move or hide", "بحث · اضغط على عنصر لنقله أو إخفائه"));
+    content.addView(query);
+    TextView hint = new TextView(this);
+    hint.setText(
+        tr(
+            "Hidden entries stay here so you can show them again. Changes save immediately.",
+            "العناصر المخفية تبقى هنا لإظهارها مجددًا. التغييرات تُحفظ فورًا."));
+    hint.setTextColor(Color.LTGRAY);
+    content.addView(hint);
+    ListView list = new ListView(this);
+    content.addView(list, new LinearLayout.LayoutParams(-1, dp(300)));
+    List<String> visible = new ArrayList<>();
+    Runnable refresh =
+        () -> {
+          visible.clear();
+          List<String> labels = new ArrayList<>();
+          String q = query.getText().toString().toLowerCase(Locale.ROOT);
+          for (String id : value.ordered(categories, names.keySet()))
+            if (names.get(id).toLowerCase(Locale.ROOT).contains(q)) {
+              visible.add(id);
+              labels.add(
+                  (value.hidden(categories, id) ? tr("[Hidden] ", "[مخفي] ") : "") + names.get(id));
+            }
+          list.setAdapter(nativeAdapter(labels));
+        };
+    Runnable save =
+        () -> {
+          if (generation == accountGeneration) {
+            saveLayout(kind, value);
+            refresh.run();
+          }
+        };
+    AlertDialog editor =
+        new AlertDialog.Builder(this)
+            .setTitle(
+                categories
+                    ? tr("Organize categories", "ترتيب الباقات")
+                    : tr("Organize titles / channels", "ترتيب العناوين / القنوات"))
+            .setView(content)
+            .setPositiveButton(tr("Done", "تم"), null)
+            .setNeutralButton(tr("Reset", "استعادة الافتراضي"), null)
+            .create();
+    query.addTextChangedListener(
+        new android.text.TextWatcher() {
+          public void beforeTextChanged(CharSequence s, int a, int c, int n) {}
+
+          public void afterTextChanged(android.text.Editable e) {}
+
+          public void onTextChanged(CharSequence s, int a, int b, int c) {
+            refresh.run();
+          }
+        });
+    list.setOnItemClickListener(
+        (p, v, n, rowId) -> {
+          if (n >= visible.size() || generation != accountGeneration) return;
+          String id = visible.get(n);
+          new AlertDialog.Builder(this)
+              .setTitle(names.get(id))
+              .setItems(
+                  new String[] {
+                    value.hidden(categories, id) ? tr("Show", "إظهار") : tr("Hide", "إخفاء"),
+                    tr("Move up", "نقل لأعلى"),
+                    tr("Move down", "نقل لأسفل"),
+                    tr("Move to top", "نقل للبداية")
+                  },
+                  (d, action) -> {
+                    if (generation != accountGeneration) return;
+                    if (action == 0) value.hide(categories, id, !value.hidden(categories, id));
+                    else {
+                      List<String> ordered = value.ordered(categories, names.keySet());
+                      int at = ordered.indexOf(id);
+                      if (action == 1 && at > 0)
+                        value.move(categories, id, ordered.get(at - 1), names.keySet());
+                      else if (action == 2 && at < ordered.size() - 1)
+                        value.move(
+                            categories,
+                            id,
+                            at + 2 < ordered.size() ? ordered.get(at + 2) : null,
+                            names.keySet());
+                      else if (action == 3 && !ordered.isEmpty())
+                        value.move(categories, id, ordered.get(0), names.keySet());
+                    }
+                    save.run();
+                  })
+              .show();
+        });
+    editor.setOnShowListener(
+        d ->
+            editor
+                .getButton(AlertDialog.BUTTON_NEUTRAL)
+                .setOnClickListener(
+                    v ->
+                        new AlertDialog.Builder(this)
+                            .setMessage(
+                                tr(
+                                    "Restore provider order and show all entries in this list?",
+                                    "استعادة ترتيب المزوّد وإظهار كل عناصر هذه القائمة؟"))
+                            .setPositiveButton(
+                                tr("Reset", "استعادة الافتراضي"),
+                                (confirm, w) -> {
+                                  value.reset(categories);
+                                  save.run();
+                                })
+                            .setNegativeButton(tr("Cancel", "إلغاء"), null)
+                            .show()));
+    editor.show();
+    refresh.run();
+  }
+
+  private void clearWatchdog() {
+    if (watchdog != null) main.removeCallbacks(watchdog);
+    watchdog = null;
+  }
+
+  private void releaseEngine() {
+    clearWatchdog();
+    if (playerView != null) playerView.setPlayer(null);
+    if (player != null) {
+      player.release();
+      player = null;
+    }
+    playerReady = false;
+  }
+
+  private void release() {
+    if (sleepTask != null) main.removeCallbacks(sleepTask);
+    sleepTask = null;
+    sleepDeadlineMs = 0;
+    main.removeCallbacks(hideControlsTask);
+    consumeRevealKey = false;
+    cancelReconnect();
+    main.removeCallbacks(progressTick);
+    releaseEngine();
+    if (mediaSession != null) {
+      mediaSession.release();
+      mediaSession = null;
+    }
+    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    detachPreviewStage();
+  }
+
+  private void stopPlayer() {
+    remember();
+    playGeneration++;
+    release();
+    inPlayer = false;
+    immersivePlayer(false);
+    showingFailure = false;
+    setRequestedOrientation(previousOrientation);
+    if (webHost.getParent() == null) setContentView(webHost);
+    previewMode = false;
+    previewEligible = false;
+    web.requestFocus();
+    emit("previewClosed", new JSONObject());
+    emit("playbackClosed", new JSONObject());
+    historyChanged();
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (inPlayer) {
+      switch (PlaybackNavigation.back(playerOverlay != null, controlsVisible())) {
+        case CLOSE_OVERLAY:
+          closeOverlay();
+          hidePlayerControls();
+          return;
+        case HIDE_CONTROLS:
+          hidePlayerControls();
+          return;
+        default:
+          if (!previewMode && previewEligible && playingKind.equals("live") && !archivePlaying)
+            shrinkPreview();
+          else stopPlayer();
+          return;
+      }
+    }
+    web.evaluateJavascript(
+        "window.onNativeBack&&window.onNativeBack()",
+        value -> {
+          if ("false".equals(value))
+            new AlertDialog.Builder(this)
+                .setMessage(l("إغلاق Sakan IPTV؟"))
+                .setPositiveButton(l("إغلاق"), (d, w) -> finish())
+                .setNegativeButton(l("رجوع"), null)
+                .show();
+        });
+  }
+
+  private boolean videoHasFocus() {
+    View focus = getCurrentFocus();
+    while (focus != null) {
+      if (focus == playerView) return true;
+      android.view.ViewParent parent = focus.getParent();
+      focus = parent instanceof View ? (View) parent : null;
+    }
+    return false;
+  }
+
+  @Override
+  public boolean dispatchKeyEvent(KeyEvent event) {
+    int code = event.getKeyCode();
+    if (inPlayer && code == KeyEvent.KEYCODE_BACK) {
+      if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onBackPressed();
+      return true;
+    }
+    if (inPlayer
+        && consumeRevealKey
+        && (code == KeyEvent.KEYCODE_DPAD_CENTER
+            || code == KeyEvent.KEYCODE_ENTER
+            || code == KeyEvent.KEYCODE_DPAD_LEFT
+            || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+      if (event.getAction() == KeyEvent.ACTION_UP) consumeRevealKey = false;
+      return true;
+    }
+    if (inPlayer && !previewMode && playerOverlay == null && playerView != null) {
+      if (controlsVisible()) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) showPlayerControls();
+      } else if (event.getAction() == KeyEvent.ACTION_DOWN
+          && event.getRepeatCount() == 0
+          && (code == KeyEvent.KEYCODE_DPAD_CENTER
+              || code == KeyEvent.KEYCODE_ENTER
+              || code == KeyEvent.KEYCODE_DPAD_LEFT
+              || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+        consumeRevealKey = true;
+        showPlayerControls();
+        return true;
+      }
+      if (playingKind.equals("live")
+          && !controlsVisible()
+          && videoHasFocus()
+          && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN)) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+          switchChannel(code == KeyEvent.KEYCODE_DPAD_UP ? 1 : -1);
+        return true;
+      }
+    }
+    return super.dispatchKeyEvent(event);
+  }
+
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    if (inPlayer && event.getActionMasked() == MotionEvent.ACTION_DOWN && controlsVisible())
+      showPlayerControls();
+    return super.dispatchTouchEvent(event);
+  }
+
+  @Override
+  public void onWindowFocusChanged(boolean focus) {
+    super.onWindowFocusChanged(focus);
+    if (focus && inPlayer && !previewMode && !pipActive()) {
+      immersivePlayer(true);
+      if (controlsVisible()) scheduleControlsHide();
+    }
+  }
+
+  @Override
+  public boolean onKeyDown(int code, KeyEvent event) {
+    if (inPlayer) {
+      if (playingKind.equals("live")
+          && (code == KeyEvent.KEYCODE_CHANNEL_UP
+              || code == KeyEvent.KEYCODE_CHANNEL_DOWN
+              || code == KeyEvent.KEYCODE_MEDIA_NEXT
+              || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS)) {
+        if (event.getRepeatCount() == 0)
+          switchChannel(
+              code == KeyEvent.KEYCODE_CHANNEL_UP || code == KeyEvent.KEYCODE_MEDIA_NEXT ? 1 : -1);
+        return true;
+      }
+      if (code == KeyEvent.KEYCODE_LAST_CHANNEL && playingKind.equals("live")) {
+        if (event.getRepeatCount() == 0) previousChannel();
+        return true;
+      }
+      if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && player != null) {
+        if (player.isPlaying()) player.pause();
+        else player.play();
+        return true;
+      }
+    }
+    return super.onKeyDown(code, event);
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    foreground = true;
+    if (updates != null) updates.opened();
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    if (updates != null) updates.resume();
+  }
+
+  @Override
+  protected void onStop() {
+    remember();
+    foreground = false;
+    if (inPlayer) hidePlayerControls();
+    super.onStop();
+    if (player != null) player.pause();
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration c) {
+    super.onConfigurationChanged(c);
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (pendingBackupPassphrase != null) {
+      java.util.Arrays.fill(pendingBackupPassphrase, '\0');
+      pendingBackupPassphrase = null;
+    }
+    if (updates != null) updates.close();
+    remember();
+    destroyed = true;
+    accountGeneration++;
+    playGeneration++;
+    release();
+    workers.shutdownNow();
+    if (web != null) {
+      web.removeJavascriptInterface("Sakan");
+      web.destroy();
+    }
+    super.onDestroy();
+  }
 }

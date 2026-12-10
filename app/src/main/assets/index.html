@@ -1,26 +1,97 @@
 <!doctype html>
-<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: http:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Sakan IPTV</title><link rel="stylesheet" href="app.css"></head>
-<body class="onboarding">
-<div class="app hidden">
- <aside class="sidebar" dir="ltr">
-
-  <nav aria-label="القائمة الرئيسية">
-   <button class="nav active" data-page="home"><span data-icon="home"></span><span>الرئيسية</span></button>
-   <button class="nav" data-page="live"><span data-icon="tv"></span><span>البث المباشر</span></button>
-   <button class="nav" data-page="vod"><span data-icon="film"></span><span>الأفلام</span></button>
-   <button class="nav" data-page="series"><span data-icon="series"></span><span>المسلسلات</span></button>
-  </nav>
-  <div class="sidebar-bottom"><span class="version">SAKAN IPTV · 1.15.0</span></div>
- </aside>
- <main id="main">
-  <header class="topbar"><button id="libraryBack" class="header-back" aria-label="رجوع"><span data-icon="back"></span></button>
-   <span class="brand" id="brandName"><img class="brand-logo" src="brand.png" alt=""><span>SAKAN<span class="brand-sub">IPTV PLAYER</span></span></span><div class="header-clock"><time id="clock" data-provider>--:--</time><time id="headerDate" data-provider></time></div><div class="connection"><span class="connection-dot" aria-hidden="true"></span><span id="connectionLabel">غير متصل</span></div>
-   <button id="homeSearch" class="master-search" aria-label="البحث"><span data-icon="search"></span><span>البحث</span></button><div class="header-actions"><button class="welcome header-action" id="welcomeButton" aria-label="حساباتي"><span data-icon="user"></span><span id="profileName">حساباتي</span></button><button class="header-action" id="settingsButton" aria-label="الإعدادات"><span data-icon="settings"></span></button><button class="header-action" id="accountsButton" aria-label="إدارة الحسابات"><span data-icon="refresh"></span></button></div>
-  </header>
-  <div id="content" class="content" tabindex="-1"></div>
- </main>
-</div>
-<div id="toast" role="status" aria-live="polite"></div>
-<div id="loader" class="loading hidden"><span class="spinner"></span><span id="loadingText">جارٍ الاتصال…</span></div>
-<div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card"><button class="close" id="closeModal" aria-label="إغلاق">×</button><div id="modalBody"></div></div></div>
-<script src="i18n.js"></script><script src="app.js"></script></body></html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: http:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Sakan IPTV</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body class="onboarding">
+    <div class="app hidden">
+      <aside class="sidebar" dir="ltr">
+        <nav aria-label="القائمة الرئيسية">
+          <button class="nav active" data-page="home">
+            <span data-icon="home"></span><span>الرئيسية</span>
+          </button>
+          <button class="nav" data-page="live">
+            <span data-icon="tv"></span><span>البث المباشر</span>
+          </button>
+          <button class="nav" data-page="vod">
+            <span data-icon="film"></span><span>الأفلام</span>
+          </button>
+          <button class="nav" data-page="series">
+            <span data-icon="series"></span><span>المسلسلات</span>
+          </button>
+        </nav>
+        <div class="sidebar-bottom">
+          <span class="version">SAKAN IPTV · 1.16.0</span>
+        </div>
+      </aside>
+      <main id="main">
+        <header class="topbar">
+          <button id="libraryBack" class="header-back" aria-label="رجوع">
+            <span data-icon="back"></span>
+          </button>
+          <span class="brand" id="brandName"
+            ><img class="brand-logo" src="brand.png" alt="" /><span
+              >SAKAN<span class="brand-sub">IPTV PLAYER</span></span
+            ></span
+          >
+          <div class="header-clock">
+            <time id="clock" data-provider>--:--</time
+            ><time id="headerDate" data-provider></time>
+          </div>
+          <div class="connection">
+            <span class="connection-dot" aria-hidden="true"></span
+            ><span id="connectionLabel">غير متصل</span>
+          </div>
+          <button id="homeSearch" class="master-search" aria-label="البحث">
+            <span data-icon="search"></span><span>البحث</span>
+          </button>
+          <div class="header-actions">
+            <button
+              class="welcome header-action"
+              id="welcomeButton"
+              aria-label="حساباتي"
+            >
+              <span data-icon="user"></span
+              ><span id="profileName">حساباتي</span></button
+            ><button
+              class="header-action"
+              id="settingsButton"
+              aria-label="الإعدادات"
+            >
+              <span data-icon="settings"></span></button
+            ><button
+              class="header-action"
+              id="accountsButton"
+              aria-label="إدارة الحسابات"
+            >
+              <span data-icon="refresh"></span>
+            </button>
+          </div>
+        </header>
+        <div id="content" class="content" tabindex="-1"></div>
+      </main>
+    </div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="loader" class="loading hidden">
+      <span class="spinner"></span><span id="loadingText">جارٍ الاتصال…</span>
+    </div>
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <button class="close" id="closeModal" aria-label="إغلاق">×</button>
+        <div id="modalBody"></div>
+      </div>
+    </div>
+    <script src="i18n.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

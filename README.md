@@ -1,6 +1,6 @@
 # Sakan IPTV
 
-Android IPTV player for phones, Android TV and Google TV. Supports Xtream Codes (live, movies, series), common Stalker/Ministra MAC portals (live and movies), English/Arabic with RTL layouts and playback rotation.
+Android IPTV player for phones, Android TV and Google TV. Supports Xtream Codes (live, movies, series), common Stalker/Ministra MAC portals (live and movies), M3U/M3U8 playlists with optional XMLTV guide, English/Arabic with RTL layouts and playback rotation.
 
 ## App updates
 The app checks this repository's latest **published, stable release** on every foreground opening, without blocking use, and through Settings > App updates. A release must contain a signed APK and `update.json`. It verifies the manifest SHA-256, file size, package ID, newer version code and the existing app's signing certificate before opening the Android installer. Android asks the user to confirm installation and may require allowing installation from Sakan IPTV.
@@ -140,3 +140,35 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 
 - Adds the approved silver/blue S and white play logo to Android launcher/adaptive icons, TV banner and in-app branding.
 - Keeps application ID and production signing certificate for upgrading installed accounts without reinstalling.
+
+## Version 1.16.0 — M3U playlists, player extras, encrypted backup, dark theme
+
+- **M3U/M3U8 accounts** alongside Xtream and MAC: enter a playlist URL (query-string/token URLs
+  accepted) and an optional XMLTV guide URL; a playlist `x-tvg-url` header is used when no guide
+  URL is entered. Playlists are parsed as a stream with bounded size/entry caps, redirects and
+  gzip are handled, categories come from `group-title`, and logos from `tvg-logo`. Entries that
+  clearly are movies/episodes (URL extension, `/movie/` or `/series/` paths, movie/series groups,
+  `SxxExx` names) appear under Movies and play directly; everything else is live TV. The Series
+  section stays Xtream-only because M3U has no reliable season structure. XMLTV programmes are
+  matched by `tvg-id` with a display-name fallback and shown in the existing guide and now/next
+  strip; catch-up/archive is not available for M3U. Accounts persist in the same encrypted Vault.
+- **Player additions**: playback speed 0.5x–2x for movies/episodes and catch-up (remembered,
+  live TV stays 1x), a sleep timer (off/15/30/45/60/90 minutes, pauses playback), and
+  open-in-external-player (system chooser, e.g. VLC/MX) for the current stream. Provider headers
+  cannot be passed to external players, so header-protected MAC streams may not play externally.
+- **Encrypted backup**: Settings can export accounts, favorites, history, layout, parental and
+  other settings to a `.sakanbackup` file encrypted with a user-chosen passphrase
+  (PBKDF2-HMAC-SHA256, 210k iterations, AES-256-GCM) through the Android document picker, and
+  import it on another device. Import replaces current accounts/settings after validation.
+  Plaintext credentials are never written to the backup file. Some TV boxes without a documents
+  UI cannot pick files; the app reports that instead of failing silently.
+- **Dark theme and font size** in Settings (light/dark; small/normal/large/extra-large),
+  persisted and applied immediately, with high-contrast remote focus in dark mode.
+- **Code health**: Java sources formatted with google-java-format and WebView assets with
+  Prettier (no intended behaviour change), release builds now minify and shrink resources with
+  keep rules for the WebView bridge, and `targetSdk` is raised to 35 with window-inset padding
+  for the WebView host.
+- Validation: new JVM tests for M3U parsing/classification, XMLTV parsing/timezones and backup
+  crypto round-trip/tamper rejection, plus a DOM test for the M3U form, theme/font settings and
+  backup actions. Real playlist/XMLTV providers, external-player hand-off, document-picker
+  behaviour on TV boxes and dark-theme rendering still require physical-device testing.
