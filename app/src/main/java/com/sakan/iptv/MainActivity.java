@@ -344,7 +344,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.6")
+              .put("version", "1.16.9")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -378,21 +378,11 @@ public class MainActivity extends Activity {
                 .getBoolean(account.optString("key") + ":" + kind + ":" + item.id, false));
   }
 
-  private void sendItems(
-      String event,
-      String request,
-      String kind,
-      List<Provider.Item> list,
-      LinkedHashMap<String, String> categories,
-      int generation)
+  private JSONObject catalogStartJson(
+      String request, String kind, int count, LinkedHashMap<String, String> categories)
       throws Exception {
-    if (generation != accountGeneration) return;
-    CatalogLayout currentLayout = layout(kind);
-    List<Provider.Item> allowed = new ArrayList<>();
-    for (Provider.Item i : list) if (!blocked(kind, i) && !hidden(currentLayout, i)) allowed.add(i);
-    list = arrange(kind, allowed);
     JSONObject start =
-        new JSONObject().put("request", request).put("kind", kind).put("count", list.size());
+        new JSONObject().put("request", request).put("kind", kind).put("count", count);
     JSONArray c = new JSONArray();
     if (categories != null) {
       CatalogLayout layout = layout(kind);
@@ -410,21 +400,49 @@ public class MainActivity extends Activity {
                           || parental.kindStored(kind)));
     }
     start.put("categories", c);
-    emit(event + "Start", start);
-    JSONArray batch = new JSONArray();
-    for (int i = 0; i < list.size(); i++) {
+    return start;
+  }
+
+  private void sendCatalogBatch(
+      String event, String request, String kind, List<Provider.Item> batch, int generation)
+      throws Exception {
+    CatalogLayout currentLayout = layout(kind);
+    JSONArray out = new JSONArray();
+    for (Provider.Item item : batch) {
       if (generation != accountGeneration) return;
-      Provider.Item item = list.get(i);
+      if (blocked(kind, item) || hidden(currentLayout, item)) continue;
       registerArtwork(item);
       store.put(key(kind, item), item);
-      batch.put(item.json(kind, favorite(kind, item)));
-      if (batch.length() == 100 || i == list.size() - 1) {
+      out.put(item.json(kind, favorite(kind, item)));
+      if (out.length() == 100) {
         emit(
             event + "Chunk",
-            new JSONObject().put("request", request).put("kind", kind).put("items", batch));
-        batch = new JSONArray();
+            new JSONObject().put("request", request).put("kind", kind).put("items", out));
+        out = new JSONArray();
       }
     }
+    if (out.length() > 0)
+      emit(
+          event + "Chunk",
+          new JSONObject().put("request", request).put("kind", kind).put("items", out));
+  }
+
+  private void sendItems(
+      String event,
+      String request,
+      String kind,
+      List<Provider.Item> list,
+      LinkedHashMap<String, String> categories,
+      int generation)
+      throws Exception {
+    if (generation != accountGeneration) return;
+    CatalogLayout currentLayout = layout(kind);
+    List<Provider.Item> allowed = new ArrayList<>();
+    for (Provider.Item i : list) if (!blocked(kind, i) && !hidden(currentLayout, i)) allowed.add(i);
+    list = arrange(kind, allowed);
+    emit(event + "Start", catalogStartJson(request, kind, list.size(), categories));
+    sendCatalogBatch(event, request, kind, list, generation);
+    if (generation != accountGeneration) return;
     emit(event + "End", json("request", request).put("kind", kind));
     main.post(
         () -> {
@@ -434,6 +452,10 @@ public class MainActivity extends Activity {
           // instead of waiting for some unrelated history change.
           if (kind.equals("series")) historyChanged();
         });
+  }
+
+  private CatalogCache catalogCache() {
+    return new CatalogCache(new File(getFilesDir(), "catalog-cache"));
   }
 
   private void connect(JSONObject p, boolean save) {
@@ -456,7 +478,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.6");
+                    : "SakanIPTV/1.16.9");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -859,19 +881,78 @@ public class MainActivity extends Activity {
               if (cached.startsWith(kind + ":")) cache.remove(cached);
           }
           int epoch = catalogEpoch(kind);
+          boolean refresh = data.optBoolean("refresh");
           workers.submit(
               () -> {
                 try {
+                  boolean macLibrary =
+                      client.macMode && (kind.equals("vod") || kind.equals("series"));
+                  // Instant reopen from the on-disk copy, refreshed silently
+                  // in the background; explicit Refresh always streams live.
+                  if (macLibrary && !refresh && cache.get(kind + ":" + category) == null) {
+                    CatalogCache.Entry disk =
+                        catalogCache().read(refreshAccountKey, kind, category);
+                    if (disk != null && disk.fresh(System.currentTimeMillis())) {
+                      if (epoch != catalogEpoch(kind)) return;
+                      cache.put(kind + ":" + category, disk.items);
+                      sendItems("catalog", request, kind, disk.items, disk.categories, generation);
+                      workers.submit(
+                          () -> {
+                            try {
+                              LinkedHashMap<String, String> cats = client.categories(kind);
+                              List<Provider.Item> fresh = client.items(kind, category);
+                              if (generation == accountGeneration
+                                  && epoch == catalogEpoch(kind)) {
+                                cache.put(kind + ":" + category, fresh);
+                                catalogCache()
+                                    .write(refreshAccountKey, kind, category, cats, fresh);
+                              }
+                            } catch (Exception ignored) {
+                            }
+                          });
+                      return;
+                    }
+                  }
                   LinkedHashMap<String, String> categories = client.categories(kind);
                   List<Provider.Item> list = cache.get(kind + ":" + category);
-                  if (list == null) {
-                    list = client.items(kind, category);
-                    if (generation == accountGeneration && epoch == catalogEpoch(kind))
+                  if (list == null && macLibrary) {
+                    // Stream pages to the UI as they land: first results in
+                    // about one portal round-trip instead of after the whole
+                    // library (hundreds of 14-row pages) has downloaded.
+                    emit("catalogStart", catalogStartJson(request, kind, -1, categories));
+                    list =
+                        client.items(
+                            kind,
+                            category,
+                            batch -> {
+                              try {
+                                if (epoch == catalogEpoch(kind))
+                                  sendCatalogBatch("catalog", request, kind, batch, generation);
+                              } catch (Exception ignored) {
+                              }
+                            });
+                    if (epoch != catalogEpoch(kind)) return;
+                    if (generation == accountGeneration) {
                       cache.put(kind + ":" + category, list);
+                      catalogCache().write(refreshAccountKey, kind, category, categories, list);
+                    }
+                    emit("catalogEnd", json("request", request).put("kind", kind));
+                    main.post(
+                        () -> {
+                          if (generation != accountGeneration) return;
+                          favoriteItemsChanged(kind);
+                          if (kind.equals("series")) historyChanged();
+                        });
+                  } else {
+                    if (list == null) {
+                      list = client.items(kind, category);
+                      if (generation == accountGeneration && epoch == catalogEpoch(kind))
+                        cache.put(kind + ":" + category, list);
+                    }
+                    if (epoch != catalogEpoch(kind)) return;
+                    sendItems("catalog", request, kind, list, categories, generation);
                   }
-                  if (epoch != catalogEpoch(kind)) return;
-                  sendItems("catalog", request, kind, list, categories, generation);
-                  if (data.optBoolean("refresh")) {
+                  if (refresh) {
                     if (generation == accountGeneration && epoch == catalogEpoch(kind))
                       recordRefresh(refreshAccountKey, kind);
                     main.post(this::refreshSubscription);
@@ -1020,7 +1101,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.6");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.9");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;

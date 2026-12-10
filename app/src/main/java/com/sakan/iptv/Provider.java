@@ -4,6 +4,8 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
 import org.json.*;
 
 public final class Provider {
@@ -53,6 +55,13 @@ public final class Provider {
           .put("seriesNumbers", seriesNumbers);
     }
 
+    /** Full-fidelity form for the on-disk catalogue cache (includes cmd). */
+    JSONObject cacheJson(String kind) throws Exception {
+      JSONObject j = json(kind, false);
+      j.put("cmd", cmd).put("direct", direct).put("censored", censored);
+      return j;
+    }
+
     Item(String i, String n, String c, String u, String e, boolean f) {
       id = i;
       name = n;
@@ -88,7 +97,8 @@ public final class Provider {
   private XmltvGuide guide;
   private boolean guideLoaded = false;
   volatile SubscriptionExpiry expiry = SubscriptionExpiry.unknown();
-  private String endpoint = "", token = "", stage = "";
+  private volatile String endpoint = "", token = "";
+  private final ThreadLocal<String> stage = new ThreadLocal<>();
   private java.util.TimeZone serverZone = java.util.TimeZone.getDefault();
   private final Set<String> allowedFormats = new HashSet<>();
   public static final String UA =
@@ -238,7 +248,7 @@ public final class Provider {
           current = next;
           continue;
         }
-        if (status != 200) throw new HttpFailure(status, macMode ? "MAC / " + stage : "Xtream API");
+        if (status != 200) throw new HttpFailure(status, macMode ? "MAC / " + stage.get() : "Xtream API");
         try (InputStream in = c.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
           byte[] b = new byte[8192];
@@ -259,7 +269,7 @@ public final class Provider {
   }
 
   Object portal(String type, String action, String extra) throws Exception {
-    stage = action;
+    stage.set(action);
     Object o =
         request(endpoint + "?type=" + type + "&action=" + action + "&JsHttpRequest=1-xml" + extra);
     if (!(o instanceof JSONObject)) throw new Exception("رد البوابة غير صالح");
@@ -661,7 +671,16 @@ public final class Provider {
     return item;
   }
 
+  /** Receives catalogue items in portal order as pages land (MAC streaming). */
+  public interface BatchSink {
+    void accept(List<Item> batch);
+  }
+
   public List<Item> items(String kind, String category) throws Exception {
+    return items(kind, category, null);
+  }
+
+  public List<Item> items(String kind, String category, BatchSink sink) throws Exception {
     List<Item> list = new ArrayList<>();
     if (m3uMode) {
       for (M3uPlaylist.Entry entry : loadPlaylist().entries(kind, category)) {
@@ -733,91 +752,296 @@ public final class Provider {
       }
       return list;
     }
-    if (kind.equals("series")) return macSeriesItems(category);
-    for (JSONObject j : macOrderedList("vod", "&category=" + enc(category))) {
-      Item item = macItem(j, category, false);
-      if (!item.id.isEmpty()) list.add(item);
-    }
+    if (kind.equals("series")) return macSeriesItems(category, sink);
+    List<JSONObject> rows = macOrderedList("vod", categoryVariants(category), rowSink(category, false, list, sink));
+    if (rows == null)
+      throw new Exception("تعذر تحميل الأفلام من بوابة MAC (vod get_ordered_list)");
     return list;
   }
 
-  /**
-   * All pages of a Stalker get_ordered_list call. {@code extra} carries the
-   * type-specific parameters; page and sort are appended here. Returns null
-   * when the portal answer is not a list payload at all (missing module),
-   * which callers use to trigger fallbacks; a valid empty list returns empty.
-   */
-  List<JSONObject> macOrderedList(String type, String extra) throws Exception {
-    List<JSONObject> rows = new ArrayList<>();
-    Set<String> seen = new HashSet<>();
-    int page = 1, total = 1;
-    do {
-      Object o = portal(type, "get_ordered_list", extra + "&p=" + page + "&sortby=added");
-      JSONArray arr = portalRows(o);
-      if (arr == null) return page == 1 ? null : rows;
-      if (arr.length() == 0) break;
-      int before = rows.size();
-      for (int i = 0; i < arr.length(); i++) {
-        JSONObject j = arr.optJSONObject(i);
-        if (j == null) continue;
-        String key =
-            value(j, "id", "")
-                + "|"
-                + value(j, "season_id", "")
-                + "|"
-                + value(j, "name", value(j, "title", ""));
-        if (seen.add(key)) rows.add(j);
+  /** Category parameter spellings portals accept for "all" / a real category. */
+  static List<String> categoryVariants(String category) {
+    if (category == null || category.equals("*") || category.isEmpty())
+      return Arrays.asList("&category=*", "&category=0", "");
+    return Collections.singletonList("&category=" + enc(category));
+  }
+
+  private RowSink rowSink(String category, boolean folder, List<Item> into, BatchSink sink) {
+    return rows -> {
+      List<Item> batch = new ArrayList<>();
+      for (JSONObject j : rows) {
+        Item item = macItem(j, category, folder);
+        if (!item.id.isEmpty() && (!folder || !item.name.isEmpty())) batch.add(item);
       }
-      if (rows.size() == before) break;
-      if (o instanceof JSONObject) {
-        JSONObject data = (JSONObject) o;
-        total =
-            (int)
-                Math.ceil(
-                    data.optDouble("total_items", arr.length())
-                        / Math.max(1, data.optDouble("max_page_items", arr.length())));
-      } else total = page;
-      page++;
-      if (page > 500) throw new Exception("اختر تصنيف أصغر لعرض المكتبة");
-    } while (page <= total);
-    return rows;
+      into.addAll(batch);
+      if (sink != null && !batch.isEmpty()) sink.accept(batch);
+    };
+  }
+
+  /** Receives deduped rows in page order as contiguous pages land. */
+  interface RowSink {
+    void accept(List<JSONObject> rows);
+  }
+
+  private static final int MAC_PAGE_CONCURRENCY = 8;
+  private static final int MAC_MAX_PAGES = 2000;
+  private static final long MAC_LIST_DEADLINE_MS = 150_000;
+
+  /** One portal page: rows plus the portal's own pagination totals. */
+  static final class MacPage {
+    final List<JSONObject> rows;
+    final int totalPages;
+    final boolean listPayload;
+
+    MacPage(List<JSONObject> rows, int totalPages, boolean listPayload) {
+      this.rows = rows;
+      this.totalPages = totalPages;
+      this.listPayload = listPayload;
+    }
+  }
+
+  interface MacPageFetcher {
+    MacPage fetch(int page) throws Exception;
+  }
+
+  private static String rowKey(JSONObject j) {
+    return value(j, "id", "")
+        + "|"
+        + value(j, "season_id", "")
+        + "|"
+        + value(j, "name", value(j, "title", ""));
+  }
+
+  /**
+   * Fetches pages 2..N with bounded concurrency, emitting deduped rows to the
+   * sink in page order as contiguous pages complete. Page 1 is fetched by the
+   * caller (variant probing) and passed in. A slow/huge portal yields partial
+   * results at the deadline instead of endless loading; a 429 stops further
+   * requests and keeps what arrived; isolated page failures are skipped
+   * unless most pages fail.
+   */
+  static List<JSONObject> collectMacPages(
+      MacPage first, MacPageFetcher fetcher, RowSink sink, long deadlineMs) throws Exception {
+    List<JSONObject> all = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    java.util.function.Consumer<List<JSONObject>> emit =
+        rows -> {
+          List<JSONObject> fresh = new ArrayList<>();
+          for (JSONObject j : rows) if (seen.add(rowKey(j))) fresh.add(j);
+          all.addAll(fresh);
+          if (sink != null && !fresh.isEmpty()) sink.accept(fresh);
+        };
+    emit.accept(first.rows);
+    int total = Math.min(first.totalPages, MAC_MAX_PAGES);
+    if (total <= 1) return all;
+    long deadline = System.currentTimeMillis() + deadlineMs;
+    ExecutorService pool = Executors.newFixedThreadPool(MAC_PAGE_CONCURRENCY);
+    try {
+      Map<Integer, Future<MacPage>> futures = new LinkedHashMap<>();
+      for (int page = 2; page <= total; page++) {
+        final int p = page;
+        futures.put(p, pool.submit(() -> fetcher.fetch(p)));
+      }
+      int failures = 0;
+      Exception lastFailure = null;
+      for (Map.Entry<Integer, Future<MacPage>> entry : futures.entrySet()) {
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0) break; // partial results beat endless loading
+        MacPage page;
+        try {
+          page = entry.getValue().get(remaining, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+          break;
+        } catch (ExecutionException e) {
+          Throwable cause = e.getCause() == null ? e : e.getCause();
+          if (cause instanceof HttpFailure && ((HttpFailure) cause).status == 429) break;
+          failures++;
+          lastFailure = cause instanceof Exception ? (Exception) cause : new Exception(cause);
+          continue;
+        }
+        if (page == null || !page.listPayload) {
+          failures++;
+          continue;
+        }
+        if (page.rows.isEmpty()) continue;
+        int before = all.size();
+        emit.accept(page.rows);
+        if (all.size() == before && entry.getKey() > 8) {
+          // Portal repeats the same page regardless of p: stop trusting totals.
+          break;
+        }
+      }
+      if (failures > Math.max(2, (total - 1) / 2) && all.size() <= first.rows.size())
+        throw lastFailure == null ? new Exception("تعذر تحميل القائمة من البوابة") : lastFailure;
+      return all;
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private final AtomicBoolean rehandshook = new AtomicBoolean();
+  private volatile boolean seriesModuleMissing = false;
+
+  /** Refreshes the portal token once per list load when a page is rejected. */
+  private void rehandshakeOnce() {
+    if (!rehandshook.compareAndSet(false, true)) return;
+    synchronized (this) {
+      try {
+        Object o = portal("stb", "handshake", "&token=");
+        String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
+        if (!fresh.isEmpty()) token = fresh;
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  private MacPage macPage(String type, String extra, int page) throws Exception {
+    Object o;
+    try {
+      o = portal(type, "get_ordered_list", extra + "&p=" + page);
+    } catch (HttpFailure e) {
+      if (e.status == 401 || e.status == 403) {
+        rehandshakeOnce();
+        o = portal(type, "get_ordered_list", extra + "&p=" + page);
+      } else throw e;
+    }
+    JSONArray arr = portalRows(o);
+    if (arr == null) return new MacPage(new ArrayList<>(), 1, false);
+    List<JSONObject> rows = new ArrayList<>();
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject j = arr.optJSONObject(i);
+      if (j != null) rows.add(j);
+    }
+    int total = 1;
+    if (o instanceof JSONObject && !rows.isEmpty()) {
+      JSONObject data = (JSONObject) o;
+      double totalItems = data.optDouble("total_items", 0);
+      double perPage = data.optDouble("max_page_items", rows.size());
+      if (totalItems > rows.size() && perPage > 0)
+        total = (int) Math.ceil(totalItems / perPage);
+      else if (totalItems <= 0 && rows.size() >= 10) total = -1; // totals unknown
+    }
+    return new MacPage(rows, total, true);
+  }
+
+  /**
+   * All pages of a Stalker get_ordered_list call, streamed to {@code sink} in
+   * page order. {@code extras} are parameter spellings tried in order for page
+   * 1 (category/series parameter variants); sortby spellings are tried inside
+   * each. Returns null when no variant yields a list payload at all (missing
+   * module), which callers use to trigger fallbacks; a valid empty list
+   * returns empty. Pages after the first are fetched in parallel — sequential
+   * fetching of a large library (14 rows/page) took minutes and looked like
+   * the section never opened.
+   */
+  List<JSONObject> macOrderedList(String type, List<String> extras, RowSink sink)
+      throws Exception {
+    rehandshook.set(false);
+    Exception failure = null;
+    boolean sawEmptyList = false;
+    for (String extra : extras) {
+      for (String sort : new String[] {"&sortby=added", "&sortby=name", ""}) {
+        MacPage first;
+        try {
+          first = macPage(type, extra + sort, 1);
+        } catch (Exception e) {
+          if (failure == null) failure = e;
+          continue;
+        }
+        if (!first.listPayload) continue;
+        if (first.rows.isEmpty()) {
+          sawEmptyList = true;
+          break;
+        }
+        String chosen = extra + sort;
+        if (first.totalPages < 0) {
+          // Portal omits totals: probe further pages in parallel batches
+          // until a short/empty page ends the list.
+          int pageSize = first.rows.size();
+          MacPage probe = new MacPage(first.rows, 9, true);
+          List<JSONObject> all =
+              collectMacPages(probe, p -> macPage(type, chosen, p), sink, MAC_LIST_DEADLINE_MS);
+          int next = 10;
+          while (all.size() >= (next - 1) * pageSize && next <= MAC_MAX_PAGES) {
+            int batchEnd = Math.min(next + 7, MAC_MAX_PAGES);
+            final int from = next;
+            MacPage more =
+                new MacPage(new ArrayList<>(), batchEnd - from + 2, true);
+            List<JSONObject> extraRows =
+                collectMacPages(
+                    more, p -> macPage(type, chosen, from + p - 2), null, MAC_LIST_DEADLINE_MS);
+            Set<String> seen = new HashSet<>();
+            for (JSONObject j : all) seen.add(rowKey(j));
+            List<JSONObject> fresh = new ArrayList<>();
+            for (JSONObject j : extraRows) if (seen.add(rowKey(j))) fresh.add(j);
+            all.addAll(fresh);
+            if (sink != null && !fresh.isEmpty()) sink.accept(fresh);
+            if (fresh.size() < (batchEnd - from + 1) * pageSize) break;
+            next = batchEnd + 1;
+          }
+          return all;
+        }
+        return collectMacPages(
+            first, p -> macPage(type, chosen, p), sink, MAC_LIST_DEADLINE_MS);
+      }
+    }
+    if (sawEmptyList) return new ArrayList<>();
+    if (failure != null) throw failure;
+    return null;
+  }
+
+  List<JSONObject> macOrderedList(String type, String extra) throws Exception {
+    return macOrderedList(type, Collections.singletonList(extra), null);
   }
 
   private List<Item> macSeriesItems(String category) throws Exception {
-    List<JSONObject> rows = null;
-    Exception failure = null;
-    try {
-      rows =
-          macOrderedList(
-              "series",
-              "&category=" + enc(category) + "&movie_id=0&season_id=0&episode_id=0");
-    } catch (Exception e) {
-      failure = e;
+    return macSeriesItems(category, null);
+  }
+
+  private List<Item> macSeriesItems(String category, BatchSink sink) throws Exception {
+    List<String> variants = new ArrayList<>();
+    for (String cat : categoryVariants(category)) {
+      variants.add(cat + "&movie_id=0&season_id=0&episode_id=0");
+      variants.add(cat);
     }
     List<Item> list = new ArrayList<>();
-    if (rows != null) {
-      for (JSONObject j : rows) {
-        Item item = macItem(j, category, true);
-        if (!item.id.isEmpty() && !item.name.isEmpty()) list.add(item);
+    List<JSONObject> rows = null;
+    Exception failure = null;
+    if (!seriesModuleMissing) {
+      try {
+        rows = macOrderedList("series", variants, rowSink(category, true, list, sink));
+        if (rows == null) seriesModuleMissing = true;
+      } catch (Exception e) {
+        failure = e;
       }
-      return list;
     }
+    if (rows != null && !rows.isEmpty()) return list;
     // Older portals have no series module: series live inside VOD flagged
     // is_series with a "series" episode-number array.
+    list.clear();
     try {
-      List<JSONObject> vod = macOrderedList("vod", "&category=" + enc(category));
-      if (vod != null)
-        for (JSONObject j : vod) {
-          if (!isSeriesRow(j)) continue;
-          Item item = macItem(j, category, true);
-          if (!item.id.isEmpty() && !item.name.isEmpty()) list.add(item);
-        }
-      return list;
+      List<JSONObject> vod =
+          macOrderedList(
+              "vod",
+              categoryVariants(category),
+              rowsBatch -> {
+                List<Item> batch = new ArrayList<>();
+                for (JSONObject j : rowsBatch) {
+                  if (!isSeriesRow(j)) continue;
+                  Item item = macItem(j, category, true);
+                  if (!item.id.isEmpty() && !item.name.isEmpty()) batch.add(item);
+                }
+                list.addAll(batch);
+                if (sink != null && !batch.isEmpty()) sink.accept(batch);
+              });
+      if (vod != null) return list;
+      if (rows != null) return list;
     } catch (Exception e) {
-      throw new Exception(
-          "تعذر تحميل المسلسلات من بوابة MAC (series get_ordered_list): "
-              + (failure == null ? e.getMessage() : failure.getMessage()));
+      if (failure == null) failure = e;
     }
+    throw new Exception(
+        "تعذر تحميل المسلسلات من بوابة MAC (series get_ordered_list): "
+            + (failure == null ? "البوابة لم ترجع قائمة مسلسلات" : failure.getMessage()));
   }
 
   public List<Item> episodes(Item series) throws Exception {
@@ -966,7 +1190,11 @@ public final class Provider {
       List<JSONObject> rows =
           macOrderedList(
               "series",
-              "&category=*&movie_id=" + enc(series.id) + "&season_id=0&episode_id=0");
+              Arrays.asList(
+                  "&category=*&movie_id=" + enc(series.id) + "&season_id=0&episode_id=0",
+                  "&movie_id=" + enc(series.id) + "&season_id=0&episode_id=0",
+                  "&movie_id=" + enc(series.id)),
+              null);
       if (rows != null && !rows.isEmpty()) {
         boolean seasons = false;
         for (JSONObject j : rows) if (isSeasonRow(j)) seasons = true;
@@ -987,11 +1215,14 @@ public final class Provider {
               episodeRows =
                   macOrderedList(
                       "series",
-                      "&category=*&movie_id="
-                          + enc(series.id)
-                          + "&season_id="
-                          + enc(seasonId)
-                          + "&episode_id=0");
+                      Arrays.asList(
+                          "&category=*&movie_id="
+                              + enc(series.id)
+                              + "&season_id="
+                              + enc(seasonId)
+                              + "&episode_id=0",
+                          "&movie_id=" + enc(series.id) + "&season_id=" + enc(seasonId)),
+                      null);
             } catch (Exception e) {
               failure = e;
             }
@@ -1001,11 +1232,14 @@ public final class Provider {
                 episodeRows =
                     macOrderedList(
                         "series",
-                        "&category=*&movie_id="
-                            + enc(series.id)
-                            + "&season_id="
-                            + season
-                            + "&episode_id=0");
+                        Arrays.asList(
+                            "&category=*&movie_id="
+                                + enc(series.id)
+                                + "&season_id="
+                                + season
+                                + "&episode_id=0",
+                            "&movie_id=" + enc(series.id) + "&season_id=" + season),
+                        null);
               } catch (Exception e) {
                 failure = e;
               }
@@ -1055,6 +1289,9 @@ public final class Provider {
             "",
             j.optString("ext", "mp4"),
             j.optBoolean("folder") || j.optString("uid").startsWith("folder:"));
+    i.cmd = j.optString("cmd", "");
+    i.direct = j.optString("direct", "");
+    i.censored = j.optBoolean("censored", false);
     i.rating = j.optString("rating");
     i.plot = j.optString("plot");
     i.year = j.optString("year");

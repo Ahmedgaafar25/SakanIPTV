@@ -16,5 +16,16 @@ assert(!d.body.textContent.includes('المسلسلات متاحة حاليًا 
 d.querySelector('[data-section="series"]').click();
 assert(calls.some(c=>c[0]==='catalog'&&c[1].kind==='series'),'MAC opens series catalogue: '+JSON.stringify(calls));
 assert.deepEqual(errors,[]);
+// Incremental MAC streaming: first small page renders before catalogEnd,
+// later pages append without losing earlier items or focus.
+const req=calls.filter(c=>c[0]==='catalog').at(-1)[1].request;
+const show=(id,name)=>({id:String(id),uid:'folder:'+id,kind:'series',name,folder:true,category:'3',cover:''});
+event('catalogStart',{request:req,kind:'series',count:-1,categories:[{id:'*',name:'All'},{id:'3',name:'Drama'}]});
+event('catalogChunk',{request:req,kind:'series',items:[show(1,'First Show'),show(2,'Second Show')]});
+assert.equal(d.querySelectorAll('.poster .open-card').length,2,'first streamed page renders before catalogEnd');
+event('catalogChunk',{request:req,kind:'series',items:[show(3,'Third Show')]});
+event('catalogEnd',{request:req,kind:'series'});
+assert.equal(d.querySelectorAll('.poster .open-card').length,3,'later pages append to streamed list');
+assert(d.body.textContent.includes('First Show')&&d.body.textContent.includes('Third Show'));
 dom.window.close();
-console.log('MAC series checks passed: no Xtream-only gating, refresh enabled, catalogue requested');
+console.log('MAC series checks passed: no Xtream-only gating, refresh enabled, catalogue requested, streamed pages render incrementally');

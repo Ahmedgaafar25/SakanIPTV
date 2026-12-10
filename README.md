@@ -271,6 +271,22 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.16.9 — Fast MAC libraries
+
+- MAC (Stalker) Movies/Series no longer wait for the whole library before
+  showing anything. Portal pages (about 14 rows each) are fetched with
+  bounded parallelism and streamed to the screen in page order as they
+  land, so the first results appear after roughly one portal round-trip
+  instead of hundreds of sequential requests — the cause of series
+  "loading forever" and very slow movie lists on large MAC servers.
+- The last good MAC Movies/Series catalogue is cached on disk per account
+  (6-hour TTL, size-bounded): reopening is instant and refreshes silently
+  in the background, while Refresh content always streams live data.
+- Portal spelling fallbacks for MAC lists: category `*` / `0` / omitted,
+  series lists with or without movie/season parameters, and sortby
+  variants; a rejected page triggers one token re-handshake, rate limits
+  keep partial results, and errors still name the portal stage.
+
 ## Version 1.16.8 — MAC/Stalker series, poster healing, mobile portrait
 
 - Series now work on MAC (Stalker/Ministra) accounts, not only Xtream:
