@@ -172,7 +172,9 @@ function idle() {
 function setConnected() {
   const c = state.connected;
   $("#profileName").toggleAttribute("data-provider", !!c);
-  $("#profileName").textContent = c ? c.name : "حساباتي";
+  const profileLabel = c && c.name ? c.name : "حساباتي";
+  $("#profileName").textContent = profileLabel;
+  $("#profileName").title = profileLabel;
   $("#connectionLabel").textContent = c ? "متصل" : "غير متصل";
   $("#connectionLabel").style.color = c ? "#146779" : "#657d86";
 }

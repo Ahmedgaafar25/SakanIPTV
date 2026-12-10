@@ -2595,3 +2595,31 @@ html[data-theme="dark"] .header-action:focus-visible {
     grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
   }
 }
+
+/* 1.17.0: active profile name written beside the account icon. */
+.header-action.welcome {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-inline: 0.8rem;
+  border-radius: 999px;
+}
+.header-action #profileName {
+  display: block;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+@media (max-width: 700px) {
+  .header-action #profileName {
+    max-width: 5.5rem;
+    font-size: 0.8rem;
+  }
+  .header-action.welcome {
+    padding-inline: 0.55rem;
+  }
+}

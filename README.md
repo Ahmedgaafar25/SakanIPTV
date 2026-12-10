@@ -294,6 +294,8 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   playing, and now/next EPG loads a few seconds after the stream is ready
   instead of competing with its first buffer.
 - The player status line shows the live buffer cushion in seconds.
+- The active profile/account name is written beside the account icon in
+  the home header (truncated gracefully, updates on account switch).
 
 ## Version 1.16.9 — Fast MAC libraries
 
