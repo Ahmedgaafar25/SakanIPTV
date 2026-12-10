@@ -295,7 +295,10 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   instead of competing with its first buffer.
 - The player status line shows the live buffer cushion in seconds.
 - The active profile/account name is written beside the account icon in
-  the home header (truncated gracefully, updates on account switch).
+  the home header (truncated gracefully, updates on account switch), with
+  the subscription expiry date and days remaining under it for Xtream and
+  MAC accounts (robust MAC field/date parsing; M3U shows nothing when the
+  provider supplies no date), warning-coloured inside the last week.
 
 ## Version 1.16.9 — Fast MAC libraries
 

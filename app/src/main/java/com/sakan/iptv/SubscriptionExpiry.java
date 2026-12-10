@@ -22,7 +22,17 @@ final class SubscriptionExpiry {
     for (String field :
         xtream
             ? new String[] {"exp_date"}
-            : new String[] {"expire_billing_date", "expirydate", "end_date", "exp_date"}) {
+            : new String[] {
+              "expire_billing_date",
+              "expirydate",
+              "expiry_date",
+              "expire_date",
+              "expiration_date",
+              "valid_until",
+              "tariff_expire_date",
+              "end_date",
+              "exp_date"
+            }) {
       if (!data.has(field)) continue;
       Object value = data.opt(field);
       if (value == JSONObject.NULL)
@@ -37,7 +47,16 @@ final class SubscriptionExpiry {
       } catch (Exception ignored) {
       }
       for (String pattern :
-          new String[] {"yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "dd.MM.yyyy", "MMMM d, yyyy"})
+          new String[] {
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd",
+            "yyyy/MM/dd",
+            "dd.MM.yyyy",
+            "dd/MM/yyyy",
+            "dd-MM-yyyy",
+            "MMMM d, yyyy"
+          })
         try {
           SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ENGLISH);
           format.setLenient(false);
@@ -48,6 +67,14 @@ final class SubscriptionExpiry {
             return new SubscriptionExpiry("dated", date.getTime());
         } catch (Exception ignored) {
         }
+    }
+    // Some portals nest the account block (account_info / profile / user).
+    for (String nest : new String[] {"account_info", "profile", "user_info", "user", "data"}) {
+      JSONObject child = data.optJSONObject(nest);
+      if (child != null && child != data) {
+        SubscriptionExpiry nested = parse(child, xtream, zone);
+        if (!nested.status.equals("unknown")) return nested;
+      }
     }
     return unknown();
   }

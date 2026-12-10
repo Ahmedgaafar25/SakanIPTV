@@ -2623,3 +2623,36 @@ html[data-theme="dark"] .header-action:focus-visible {
     padding-inline: 0.55rem;
   }
 }
+
+.profile-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  min-width: 0;
+}
+#profileExpiry {
+  display: block;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.68rem;
+  font-weight: 600;
+  opacity: 0.75;
+}
+#profileExpiry:empty {
+  display: none;
+}
+#profileExpiry.expiry-warn {
+  color: #c62828;
+  opacity: 1;
+}
+html[data-theme="dark"] #profileExpiry.expiry-warn {
+  color: #ff8a80;
+}
+@media (max-width: 700px) {
+  #profileExpiry {
+    max-width: 5.5rem;
+  }
+}

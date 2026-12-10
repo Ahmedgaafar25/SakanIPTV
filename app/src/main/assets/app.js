@@ -169,6 +169,43 @@ function loading(text) {
 function idle() {
   $("#loader").classList.add("hidden");
 }
+function expiryLabel() {
+  if (!state.connected) return "";
+  if (state.expiry.status === "unlimited")
+    return state.language === "ar" ? "غير محدد المدة" : "No expiry date";
+  if (
+    state.expiry.status !== "dated" ||
+    !Number.isFinite(Number(state.expiry.at)) ||
+    Number(state.expiry.at) <= 0
+  )
+    return "";
+  const at = Number(state.expiry.at);
+  const date = new Date(at).toLocaleDateString(
+    state.language === "ar" ? "ar" : "en-GB",
+    { year: "numeric", month: "short", day: "numeric", calendar: "gregory" },
+  );
+  const days = Math.ceil((at - Date.now()) / 86400000);
+  const remain =
+    days < 0
+      ? state.language === "ar"
+        ? "منتهي"
+        : "expired"
+      : state.language === "ar"
+        ? "متبقي " + days + " يوم"
+        : days + "d left";
+  return date + " · " + remain;
+}
+function renderProfileExpiry() {
+  const el = $("#profileExpiry");
+  if (!el) return;
+  const label = expiryLabel();
+  el.textContent = label;
+  const at = Number(state.expiry.at) || 0;
+  el.classList.toggle(
+    "expiry-warn",
+    state.expiry.status === "dated" && at > 0 && at - Date.now() < 7 * 86400000,
+  );
+}
 function setConnected() {
   const c = state.connected;
   $("#profileName").toggleAttribute("data-provider", !!c);
@@ -177,6 +214,7 @@ function setConnected() {
   $("#profileName").title = profileLabel;
   $("#connectionLabel").textContent = c ? "متصل" : "غير متصل";
   $("#connectionLabel").style.color = c ? "#146779" : "#657d86";
+  renderProfileExpiry();
 }
 function library(kind, cat = "*") {
   return state.libraries[kind + ":" + cat];
@@ -581,10 +619,7 @@ function subscriptionHTML() {
     Number.isFinite(Number(state.expiry.at)) &&
     Number(state.expiry.at) > 0
   )
-    value = new Date(Number(state.expiry.at)).toLocaleDateString(
-      state.language === "ar" ? "ar" : "en-GB",
-      { year: "numeric", month: "short", day: "numeric", calendar: "gregory" },
-    );
+    value = expiryLabel();
   return (
     '<div class="subscription-line"><span>انتهاء الاشتراك</span><strong data-provider>' +
     esc(I18n.translate(value)) +
@@ -2187,6 +2222,7 @@ window.NativeEvents = function (raw) {
   } else if (type === "subscription") {
     if (state.connected && d.key === state.connected.key) {
       state.expiry = d.expiry || { status: "unknown", at: 0 };
+      renderProfileExpiry();
       if (state.page === "home") render();
     }
   } else if (type === "favoriteItems") {

@@ -45,6 +45,25 @@ public class SubscriptionExpiryTest {
           "unknown",
           SubscriptionExpiry.parse(new JSONObject().put("expire_billing_date", text), false, utc)
               .status);
+    // MAC field/date variants and nested account blocks.
+    assertEquals(
+        expected,
+        SubscriptionExpiry.parse(new JSONObject().put("expiry_date", "01/01/2030"), false, utc)
+            .at);
+    assertEquals(
+        expected,
+        SubscriptionExpiry.parse(
+                new JSONObject()
+                    .put(
+                        "account_info",
+                        new JSONObject().put("expire_billing_date", "2030-01-01")),
+                false,
+                utc)
+            .at);
+    assertEquals(
+        "unlimited",
+        SubscriptionExpiry.parse(new JSONObject().put("valid_until", "never"), false, utc)
+            .status);
     JSONObject data = new JSONObject().put("phone", "971501234567").put("password", "secret");
     assertEquals("unknown", SubscriptionExpiry.parse(data, false, utc).status);
     assertEquals(2, SubscriptionExpiry.parse(data, false, utc).json().length());
