@@ -51,7 +51,7 @@ public class SubscriptionExpiryTest {
         SubscriptionExpiry.parse(new JSONObject().put("expiry_date", "01/01/2030"), false, utc)
             .at);
     assertEquals(
-        expected,
+        1893456000000L,
         SubscriptionExpiry.parse(
                 new JSONObject()
                     .put(
