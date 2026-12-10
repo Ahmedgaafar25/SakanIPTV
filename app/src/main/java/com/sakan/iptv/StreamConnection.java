@@ -21,8 +21,8 @@ final class StreamConnection {
     Map<String, String> headers = new HashMap<>(initial);
     for (int i = 0; i < 8; i++) {
       HttpURLConnection c = (HttpURLConnection) current.openConnection();
-      c.setConnectTimeout(12000);
-      c.setReadTimeout(15000);
+      c.setConnectTimeout(8000);
+      c.setReadTimeout(20000);
       c.setInstanceFollowRedirects(false);
       c.setRequestProperty("Accept-Encoding", "identity");
       for (Map.Entry<String, String> h : headers.entrySet())

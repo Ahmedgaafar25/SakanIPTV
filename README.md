@@ -271,6 +271,30 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.0 — Faster zapping, less cutting
+
+- The ExoPlayer engine is built once and reused across channel zaps and
+  format attempts (rebuilt only when the account or buffer profile
+  changes), instead of recreating renderers/decoders for every channel.
+- Buffer profiles start much sooner (balanced: 0.75 s start, 1.5 s
+  rebuffer, was 2.5 s / 5 s) while keeping a 20–40 s cushion once playing,
+  and time thresholds now take priority over the byte cap so high-bitrate
+  channels keep their cushion. Fast/stable keep their meanings with the
+  same faster starts.
+- MAC `create_link` results are cached for 3 minutes per channel/episode,
+  so zapping back or retrying skips a portal round-trip; a failed link is
+  invalidated immediately and never retried blindly.
+- Fully consumed HTTP bodies (HLS segments) return their socket to the
+  keep-alive pool instead of disconnecting, avoiding a fresh handshake per
+  segment; connect timeout is 8 s and read timeout 20 s.
+- Reconnect backoff is 1 s / 2 s / 4 s (was 2/4/8), the stall watchdog is
+  12 s and the start watchdog 15 s, so a dead attempt fails over sooner.
+- Category lists are cached in memory per section (Refresh content still
+  refetches), silent catalogue refresh no longer runs while a stream is
+  playing, and now/next EPG loads a few seconds after the stream is ready
+  instead of competing with its first buffer.
+- The player status line shows the live buffer cushion in seconds.
+
 ## Version 1.16.9 — Fast MAC libraries
 
 - MAC (Stalker) Movies/Series no longer wait for the whole library before

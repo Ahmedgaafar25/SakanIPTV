@@ -126,9 +126,9 @@ public class PlayerFeaturesTest {
 
   @Test
   public void reconnectIsBoundedAndDoesNotRetryAuthorizationFailures() {
-    assertEquals(2000, ReconnectPolicy.delay(0));
-    assertEquals(4000, ReconnectPolicy.delay(1));
-    assertEquals(8000, ReconnectPolicy.delay(2));
+    assertEquals(1000, ReconnectPolicy.delay(0));
+    assertEquals(2000, ReconnectPolicy.delay(1));
+    assertEquals(4000, ReconnectPolicy.delay(2));
     assertEquals(-1, ReconnectPolicy.delay(3));
     assertTrue(ReconnectPolicy.transientHttp(503));
     assertFalse(ReconnectPolicy.transientHttp(403));

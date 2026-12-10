@@ -98,6 +98,7 @@ public final class Provider {
   private boolean guideLoaded = false;
   volatile SubscriptionExpiry expiry = SubscriptionExpiry.unknown();
   private volatile String endpoint = "", token = "";
+  private final LinkCache linkCache = new LinkCache();
   private final ThreadLocal<String> stage = new ThreadLocal<>();
   private java.util.TimeZone serverZone = java.util.TimeZone.getDefault();
   private final Set<String> allowedFormats = new HashSet<>();
@@ -1493,6 +1494,9 @@ public final class Provider {
           + enc(item.ext);
     if (item.cmd == null || item.cmd.isEmpty())
       throw new Exception("البوابة لم ترجع أمر تشغيل لهذا العنصر (MAC create_link)");
+    String cacheKey = kind + ":" + item.id + ":" + Math.max(0, item.episodeNumber);
+    String cached = linkCache.get(cacheKey, System.currentTimeMillis());
+    if (cached != null) return cached;
     String extra =
         "&cmd="
             + enc(item.cmd)
@@ -1509,7 +1513,10 @@ public final class Provider {
         Object o = portal(type, "create_link", extra);
         String cmd = o instanceof JSONObject ? ((JSONObject) o).optString("cmd") : "";
         String url = extractUrl(cmd);
-        if (url.startsWith("http://") || url.startsWith("https://")) return url;
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+          linkCache.put(cacheKey, url, System.currentTimeMillis());
+          return url;
+        }
         failure = new Exception("البوابة لم ترجع رابط تشغيل HTTP صالح");
       } catch (Exception e) {
         failure = e;
@@ -1518,6 +1525,12 @@ public final class Provider {
     throw new Exception(
         "تعذر إنشاء رابط تشغيل من بوابة MAC (create_link): "
             + (failure == null ? "" : failure.getMessage()));
+  }
+
+  /** Drops a cached create_link result after it failed to play. */
+  public void invalidateLink(Item item, String kind) {
+    if (item != null)
+      linkCache.invalidate(kind + ":" + item.id + ":" + Math.max(0, item.episodeNumber));
   }
 
   public static String extractUrl(String cmd) throws Exception {

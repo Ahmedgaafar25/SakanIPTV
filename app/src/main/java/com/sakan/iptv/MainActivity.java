@@ -34,6 +34,12 @@ public class MainActivity extends Activity {
   private float previewX, previewY, previewW, previewH, previewViewport;
   private WebView web;
   private ExoPlayer player;
+  private Provider engineApi;
+  private String engineProfile = "";
+  private int attemptGeneration = -1, attemptIndex = -1;
+  private String attemptUrl = "";
+  private final Map<String, LinkedHashMap<String, String>> categoryCache =
+      new ConcurrentHashMap<>();
   private PlayerView playerView;
   private TextView playerState;
   private Provider.Item playing;
@@ -344,7 +350,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.9")
+              .put("version", "1.17.0")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -478,7 +484,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.9");
+                    : "SakanIPTV/1.17.0");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -846,6 +852,7 @@ public class MainActivity extends Activity {
             account = null;
             accountGeneration++;
             cache.clear();
+            categoryCache.clear();
             store.clear();
             emit("disconnected", new JSONObject());
           }
@@ -877,6 +884,7 @@ public class MainActivity extends Activity {
           String refreshAccountKey = accountKey();
           if (data.optBoolean("refresh")) {
             catalogEpoch.put(kind, catalogEpoch(kind) + 1);
+            categoryCache.remove(kind);
             for (String cached : new ArrayList<>(cache.keySet()))
               if (cached.startsWith(kind + ":")) cache.remove(cached);
           }
@@ -896,6 +904,9 @@ public class MainActivity extends Activity {
                       if (epoch != catalogEpoch(kind)) return;
                       cache.put(kind + ":" + category, disk.items);
                       sendItems("catalog", request, kind, disk.items, disk.categories, generation);
+                      // Never let a silent catalogue refresh compete with
+                      // playback bandwidth; the disk copy is still fresh.
+                      if (inPlayer && player != null && player.isPlaying()) return;
                       workers.submit(
                           () -> {
                             try {
@@ -913,7 +924,12 @@ public class MainActivity extends Activity {
                       return;
                     }
                   }
-                  LinkedHashMap<String, String> categories = client.categories(kind);
+                  LinkedHashMap<String, String> categories =
+                      refresh ? null : categoryCache.get(kind);
+                  if (categories == null) {
+                    categories = client.categories(kind);
+                    categoryCache.put(kind, categories);
+                  }
                   List<Provider.Item> list = cache.get(kind + ":" + category);
                   if (list == null && macLibrary) {
                     // Stream pages to the UI as they land: first results in
@@ -1101,7 +1117,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.9");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.17.0");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;
@@ -1951,6 +1967,15 @@ public class MainActivity extends Activity {
         public void run() {
           if (!destroyed && inPlayer) {
             remember();
+            if (player != null && playerReady && playerState != null)
+              playerState.setText(
+                  formatName(attemptUrl)
+                      + " • "
+                      + tr("Buffer ", "التخزين المؤقت ")
+                      + Math.max(
+                              0, player.getBufferedPosition() - player.getCurrentPosition())
+                          / 1000
+                      + "s");
             main.postDelayed(this, 10000);
           }
         }
@@ -2239,7 +2264,9 @@ public class MainActivity extends Activity {
     consumeRevealKey = false;
     boolean first = !inPlayer;
     if (first) previousOrientation = getRequestedOrientation();
-    if (keepEngine) {
+    if (keepEngine || (inPlayer && player != null)) {
+      // Zapping reuses the engine; only the view/chrome is rebuilt.
+      cancelReconnect();
       if (playerView != null) playerView.setPlayer(null);
       detachPreviewStage();
     } else release();
@@ -2398,7 +2425,8 @@ public class MainActivity extends Activity {
       if (!television() && deviceMode().equals("tv"))
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
-    if (keepEngine) {
+    if (keepEngine || (inPlayer && player != null)) {
+      cancelReconnect();
       if (playerView != null) playerView.setPlayer(null);
       detachPreviewStage();
     } else release();
@@ -2987,6 +3015,9 @@ public class MainActivity extends Activity {
     workers.submit(
         () -> {
           try {
+            // Let the stream build its cushion before EPG traffic.
+            Thread.sleep(3000);
+            if (generation != playGeneration) return;
             List<Programme> rows = client.epg(channel, false);
             main.post(
                 () -> {
@@ -3248,7 +3279,8 @@ public class MainActivity extends Activity {
         playingKind.equals("live")
             ? 0
             : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
-    releaseEngine();
+    if (api != null) api.invalidateLink(playing, playingKind);
+    stopEngine();
     int generation = playGeneration;
     int next = ++reconnectAttempt;
     playerState.setText(tr("Reconnecting ", "إعادة الاتصال ") + next + "/3 · " + reason);
@@ -3272,12 +3304,146 @@ public class MainActivity extends Activity {
     stableTask = null;
   }
 
+  private final Player.Listener engineListener =
+      new Player.Listener() {
+        @Override
+        public void onPlaybackStateChanged(int state) {
+          if (attemptGeneration != playGeneration || attemptIndex != attempt) return;
+          if (state == Player.STATE_READY) {
+            clearWatchdog();
+            if (stallTask != null) main.removeCallbacks(stallTask);
+            playerReady = true;
+            if (playingKind.equals("live") && !archivePlaying)
+              channelRecall.ready(key("live", playing));
+            if (!seekApplied) {
+              seekApplied = true;
+              if (initialSeek > 0
+                  && !playingKind.equals("live")
+                  && player.isCurrentMediaItemSeekable()) {
+                long duration = player.getDuration();
+                if (duration <= 0 || initialSeek < duration - 10000) player.seekTo(initialSeek);
+              }
+              loadNowNext();
+            }
+            remember();
+            if (previewMode) historyChanged();
+            mediaState();
+            playerState.setText(
+                formatName(attemptUrl)
+                    + " • "
+                    + (archivePlaying
+                        ? tr("Catch-up", "إعادة")
+                        : playingKind.equals("live")
+                            ? tr("Live stream", "بث مباشر")
+                            : tr("Playback", "تشغيل")));
+            if (stableTask != null) main.removeCallbacks(stableTask);
+            stableTask =
+                () -> {
+                  if (attemptGeneration == playGeneration && inPlayer) reconnectAttempt = 0;
+                };
+            main.postDelayed(stableTask, 30000);
+          } else if (state == Player.STATE_BUFFERING
+              && playerReady
+              && player.getPlayWhenReady()) {
+            if (stallTask != null) main.removeCallbacks(stallTask);
+            stallTask =
+                () -> {
+                  if (attemptGeneration == playGeneration
+                      && inPlayer
+                      && player != null
+                      && player.getPlaybackState() == Player.STATE_BUFFERING
+                      && player.getPlayWhenReady()) {
+                    lastTransient = true;
+                    failed(tr("Stream stalled", "توقف وصول البث"));
+                  }
+                };
+            main.postDelayed(stallTask, 12000);
+          } else if (state == Player.STATE_ENDED) {
+            if (playingKind.equals("live") && !archivePlaying) {
+              lastTransient = true;
+              failed(tr("Live stream ended unexpectedly", "البث المباشر توقف بشكل غير متوقع"));
+            } else {
+              remember();
+              historyChanged();
+            }
+          }
+        }
+      
+        @Override
+        public void onAudioSessionIdChanged(int audioSessionId) {
+          if (attemptGeneration == playGeneration && attemptIndex == attempt) applyAudioBoost(false);
+        }
+      
+        @Override
+        public void onPlayWhenReadyChanged(boolean value, int reason) {
+          if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) playIntent = value;
+        }
+      
+        @Override
+        public void onIsPlayingChanged(boolean value) {
+          mediaState();
+        }
+      
+        @Override
+        public void onPlayerError(PlaybackException error) {
+          if (attemptGeneration != playGeneration || attemptIndex != attempt || !inPlayer) return;
+          lastTransient =
+              error.errorCode >= 2000
+                  && error.errorCode < 3000
+                  && ReconnectPolicy.transientHttp(errorHttp(error));
+          failed(diagnose(error));
+        };
+
+  /** Stops playback but keeps the engine for the next zap/attempt. */
+  private void stopEngine() {
+    clearWatchdog();
+    if (player != null) {
+      player.stop();
+      player.clearMediaItems();
+    }
+    playerReady = false;
+  }
+
+  /**
+   * Builds the ExoPlayer once and reuses it across zaps and attempts;
+   * rebuilding renderers/decoders per channel was a visible part of zap
+   * time. Rebuilt only when the account or buffer profile changes.
+   */
+  private void ensurePlayer() {
+    BufferProfile buffering = BufferProfile.of(prefs().getString("bufferProfile", "balanced"));
+    if (player != null && engineApi == api && engineProfile.equals(buffering.id)) return;
+    releaseEngine();
+    DefaultExtractorsFactory extractors =
+        new DefaultExtractorsFactory()
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                    | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
+    DefaultMediaSourceFactory sources =
+        new DefaultMediaSourceFactory(() -> new StreamDataSource(api), extractors);
+    DefaultLoadControl loadControl =
+        new DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                buffering.minimum, buffering.maximum, buffering.start, buffering.rebuffer)
+            .setTargetBufferBytes(buffering.targetBytes)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build();
+    player =
+        new ExoPlayer.Builder(
+                this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(sources)
+            .build();
+    player.addListener(engineListener);
+    engineApi = api;
+    engineProfile = buffering.id;
+  }
+
   private void openAttempt() {
     if (playingKind.equals("live")) {
       openResolvedAttempt(null);
       return;
     }
-    releaseEngine();
+    stopEngine();
     if (!inPlayer || attempt >= urls.size()) return;
     if (streamLoading != null) streamLoading.setVisibility(View.VISIBLE);
     Provider client = api;
@@ -3319,7 +3485,7 @@ public class MainActivity extends Activity {
   }
 
   private void openResolvedAttempt(String detectedMime) {
-    releaseEngine();
+    stopEngine();
     if (!inPlayer || attempt >= urls.size()) return;
     if (streamLoading != null) streamLoading.setVisibility(View.GONE);
     String url = urls.get(attempt);
@@ -3334,27 +3500,10 @@ public class MainActivity extends Activity {
             + (attempt + 1)
             + " / "
             + urls.size());
-    DefaultExtractorsFactory extractors =
-        new DefaultExtractorsFactory()
-            .setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
-                    | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
-    DefaultMediaSourceFactory sources =
-        new DefaultMediaSourceFactory(() -> new StreamDataSource(api), extractors);
-    BufferProfile buffering = BufferProfile.of(prefs().getString("bufferProfile", "balanced"));
-    DefaultLoadControl loadControl =
-        new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                buffering.minimum, buffering.maximum, buffering.start, buffering.rebuffer)
-            .setTargetBufferBytes(64 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build();
-    player =
-        new ExoPlayer.Builder(
-                this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(sources)
-            .build();
+    attemptGeneration = current;
+    attemptIndex = thisAttempt;
+    attemptUrl = url;
+    ensurePlayer();
     playerView.setPlayer(player);
     player.setAudioAttributes(
         new AudioAttributes.Builder()
@@ -3364,96 +3513,6 @@ public class MainActivity extends Activity {
         true);
     player.setPlaybackSpeed(playingKind.equals("live") && !archivePlaying ? 1f : currentSpeed());
     applyAudioBoost(false);
-    player.addListener(
-        new Player.Listener() {
-          @Override
-          public void onPlaybackStateChanged(int state) {
-            if (current != playGeneration || thisAttempt != attempt) return;
-            if (state == Player.STATE_READY) {
-              clearWatchdog();
-              if (stallTask != null) main.removeCallbacks(stallTask);
-              playerReady = true;
-              if (playingKind.equals("live") && !archivePlaying)
-                channelRecall.ready(key("live", playing));
-              if (!seekApplied) {
-                seekApplied = true;
-                if (initialSeek > 0
-                    && !playingKind.equals("live")
-                    && player.isCurrentMediaItemSeekable()) {
-                  long duration = player.getDuration();
-                  if (duration <= 0 || initialSeek < duration - 10000) player.seekTo(initialSeek);
-                }
-                loadNowNext();
-              }
-              remember();
-              if (previewMode) historyChanged();
-              mediaState();
-              playerState.setText(
-                  formatName(url)
-                      + " • "
-                      + (archivePlaying
-                          ? tr("Catch-up", "إعادة")
-                          : playingKind.equals("live")
-                              ? tr("Live stream", "بث مباشر")
-                              : tr("Playback", "تشغيل")));
-              if (stableTask != null) main.removeCallbacks(stableTask);
-              stableTask =
-                  () -> {
-                    if (current == playGeneration && inPlayer) reconnectAttempt = 0;
-                  };
-              main.postDelayed(stableTask, 60000);
-            } else if (state == Player.STATE_BUFFERING
-                && playerReady
-                && player.getPlayWhenReady()) {
-              if (stallTask != null) main.removeCallbacks(stallTask);
-              stallTask =
-                  () -> {
-                    if (current == playGeneration
-                        && inPlayer
-                        && player != null
-                        && player.getPlaybackState() == Player.STATE_BUFFERING
-                        && player.getPlayWhenReady()) {
-                      lastTransient = true;
-                      failed(tr("Stream stalled", "توقف وصول البث"));
-                    }
-                  };
-              main.postDelayed(stallTask, 20000);
-            } else if (state == Player.STATE_ENDED) {
-              if (playingKind.equals("live") && !archivePlaying) {
-                lastTransient = true;
-                failed(tr("Live stream ended unexpectedly", "البث المباشر توقف بشكل غير متوقع"));
-              } else {
-                remember();
-                historyChanged();
-              }
-            }
-          }
-
-          @Override
-          public void onAudioSessionIdChanged(int audioSessionId) {
-            if (current == playGeneration && thisAttempt == attempt) applyAudioBoost(false);
-          }
-
-          @Override
-          public void onPlayWhenReadyChanged(boolean value, int reason) {
-            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) playIntent = value;
-          }
-
-          @Override
-          public void onIsPlayingChanged(boolean value) {
-            mediaState();
-          }
-
-          @Override
-          public void onPlayerError(PlaybackException error) {
-            if (current != playGeneration || thisAttempt != attempt || !inPlayer) return;
-            lastTransient =
-                error.errorCode >= 2000
-                    && error.errorCode < 3000
-                    && ReconnectPolicy.transientHttp(errorHttp(error));
-            failed(diagnose(error));
-          }
-        });
     MediaItem.Builder media = new MediaItem.Builder().setUri(url);
     String mime = detectedMime == null ? Provider.mime(url) : detectedMime;
     if (mime != null) media.setMimeType(mime);
@@ -3473,7 +3532,7 @@ public class MainActivity extends Activity {
             failed(l("انتهت مهلة بدء البث · TIMEOUT"));
           }
         };
-    main.postDelayed(watchdog, 22000);
+    main.postDelayed(watchdog, 15000);
   }
 
   private String formatName(String url) {
@@ -3484,6 +3543,7 @@ public class MainActivity extends Activity {
   }
 
   private void failed(String reason) {
+    if (api != null) api.invalidateLink(playing, playingKind);
     remember();
     clearWatchdog();
     if (stableTask != null) main.removeCallbacks(stableTask);
@@ -3495,7 +3555,7 @@ public class MainActivity extends Activity {
       return;
     }
     if (scheduleReconnect(reason)) return;
-    releaseEngine();
+    stopEngine();
     if (pipActive()) {
       playerState.setText(reason);
       return;
@@ -4806,6 +4866,8 @@ public class MainActivity extends Activity {
       player.release();
       player = null;
     }
+    engineApi = null;
+    engineProfile = "";
     playerReady = false;
   }
 

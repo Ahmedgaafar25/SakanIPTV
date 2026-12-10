@@ -13,6 +13,7 @@ final class StreamDataSource extends BaseDataSource {
   private InputStream input;
   private long remaining;
   private boolean opened;
+  private boolean fullyRead;
   private Uri uri;
 
   StreamDataSource(Provider p) {
@@ -61,8 +62,14 @@ final class StreamDataSource extends BaseDataSource {
     if (remaining == 0) return C.RESULT_END_OF_INPUT;
     int wanted = remaining < 0 ? length : (int) Math.min(length, remaining);
     int n = input.read(buffer, offset, wanted);
-    if (n == -1) return C.RESULT_END_OF_INPUT;
-    if (remaining > 0) remaining -= n;
+    if (n == -1) {
+      fullyRead = true;
+      return C.RESULT_END_OF_INPUT;
+    }
+    if (remaining > 0) {
+      remaining -= n;
+      if (remaining == 0) fullyRead = true;
+    }
     bytesTransferred(n);
     return n;
   }
@@ -84,8 +91,13 @@ final class StreamDataSource extends BaseDataSource {
     } catch (Exception ignored) {
     } finally {
       input = null;
-      if (connection != null) connection.disconnect();
+      // A fully consumed body (HLS segment, finite file) returns its socket
+      // to the keep-alive pool when we only close the stream; disconnect()
+      // would force a fresh TCP/TLS handshake for every segment. A live
+      // stream stopped mid-body still disconnects so downloading stops.
+      if (connection != null && !fullyRead) connection.disconnect();
       connection = null;
+      fullyRead = false;
       if (opened) {
         opened = false;
         transferEnded();

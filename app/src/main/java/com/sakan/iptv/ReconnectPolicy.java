@@ -4,7 +4,7 @@ final class ReconnectPolicy {
   static final int MAX_ATTEMPTS = 3;
 
   static long delay(int attempt) {
-    return attempt < 0 || attempt >= MAX_ATTEMPTS ? -1 : Math.min(12000, 2000L << attempt);
+    return attempt < 0 || attempt >= MAX_ATTEMPTS ? -1 : Math.min(6000, 1000L << attempt);
   }
 
   static boolean transientHttp(int status) {
