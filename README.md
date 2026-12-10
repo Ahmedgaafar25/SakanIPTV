@@ -298,7 +298,9 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   the home header (truncated gracefully, updates on account switch), with
   the subscription expiry date and days remaining under it for Xtream and
   MAC accounts (robust MAC field/date parsing; M3U shows nothing when the
-  provider supplies no date), warning-coloured inside the last week.
+  provider supplies no date), warning-coloured inside the last week. The GitHub repository field in
+  Settings is read-only and skipped by remote navigation (no keyboard),
+  while Check for updates remains reachable.
 
 ## Version 1.16.9 — Fast MAC libraries
 
