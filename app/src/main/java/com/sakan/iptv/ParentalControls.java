@@ -227,6 +227,53 @@ final class ParentalControls {
     d.show();
   }
 
+  /** Stored per-category lock, regardless of the current unlock session. */
+  boolean categoryStored(String account, String kind, String category) {
+    return category != null
+        && prefs
+            .getStringSet("categories", Collections.emptySet())
+            .contains(account + ":" + kind + ":" + category);
+  }
+
+  boolean kindStored(String kind) {
+    return kinds().contains(kind);
+  }
+
+  /**
+   * Toggles one category's PIN lock. Creates the PIN first when none exists,
+   * requires it when the session is locked, and re-locks the session after
+   * the change so the new state applies immediately.
+   */
+  void toggleCategory(String account, String kind, String category, Runnable done) {
+    if (!enabled()) {
+      create(
+          () -> {
+            setCategory(account, kind, category, true);
+            until = 0;
+            changed.run();
+            done.run();
+          });
+      return;
+    }
+    if (!unlocked()) {
+      require(() -> toggleCategory(account, kind, category, done));
+      return;
+    }
+    setCategory(account, kind, category, !categoryStored(account, kind, category));
+    until = 0;
+    changed.run();
+    done.run();
+  }
+
+  private void setCategory(String account, String kind, String category, boolean lock) {
+    Set<String> categories =
+        new HashSet<>(prefs.getStringSet("categories", Collections.emptySet()));
+    String key = account + ":" + kind + ":" + category;
+    if (lock) categories.add(key);
+    else categories.remove(key);
+    prefs.edit().putStringSet("categories", categories).apply();
+  }
+
   void lockNow() {
     until = 0;
     changed.run();

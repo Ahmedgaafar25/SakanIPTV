@@ -250,3 +250,23 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   size, SHA-256 and signing-certificate verification are unchanged.
 - A failed automatic check retries once quietly after 60 seconds, covering TVs
   whose network is not ready in the first seconds after the app opens.
+
+## Version 1.16.5 — First-category focus, category long-press options, single focus frame
+
+- Entering Live TV / Movies / Series from home now lands remote focus on the
+  first real category (below All / Favorites / Recently watched), respecting
+  hidden categories and custom order. It applies as soon as the progressive
+  catalogue first renders, never steals focus after the user starts moving,
+  and mobile entry is not forced. Returning from episodes keeps prior focus.
+- Long-pressing a real category (remote OK ~600 ms, touch, or right-click)
+  opens the same polished options sheet as channels: open, move up/down/to
+  top, hide (with confirmation), lock/unlock with the parental PIN, and a
+  show/hide-categories shortcut. Hide/move reuse the per-account layout
+  storage of the organize screen; focus returns to the moved category or the
+  next visible one after a hide. Pseudo-rows (All/Favorites/Recently
+  watched) have no sheet. Locked categories show a 🔒 in the list and ask
+  for the PIN when opened; creating/toggling a lock re-locks the session so
+  it applies immediately (5-minute unlock session semantics unchanged).
+- Focus styling unified to a single clean frame per card/row: the nested
+  inner-button outline on recently-watched/poster/channel cards is removed,
+  keeping one prominent frame (yellow in dark theme, accent in light).

@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.4")
+              .put("version", "1.16.5")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -389,7 +389,14 @@ public class MainActivity extends Activity {
         c.put(new JSONObject().put("id", "*").put("name", categories.get("*")));
       for (String id : layout.ordered(true, categories.keySet()))
         if (!id.equals("*") && !layout.hidden(true, id))
-          c.put(new JSONObject().put("id", id).put("name", categories.get(id)));
+          c.put(
+              new JSONObject()
+                  .put("id", id)
+                  .put("name", categories.get(id))
+                  .put(
+                      "locked",
+                      parental.categoryStored(accountKey(), kind, id)
+                          || parental.kindStored(kind)));
     }
     start.put("categories", c);
     emit(event + "Start", start);
@@ -434,7 +441,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.4");
+                    : "SakanIPTV/1.16.5");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -620,6 +627,29 @@ public class MainActivity extends Activity {
         {
           Provider.Item item = optionItem(data.optString("kind"), data.optString("uid"));
           if (item != null) showItemOptions(item, data.optString("kind"));
+          break;
+        }
+      case "categoryOptions":
+        {
+          String kind = data.optString("kind");
+          String category = data.optString("category");
+          if (account != null
+              && Arrays.asList("live", "vod", "series").contains(kind)
+              && !category.isEmpty()
+              && !category.equals("*")) {
+            List<String> visible = new ArrayList<>();
+            JSONArray rows = data.optJSONArray("visible");
+            if (rows != null)
+              for (int i = 0; i < rows.length(); i++) {
+                String id = rows.optString(i);
+                if (!id.isEmpty() && !id.equals("*") && !visible.contains(id)) visible.add(id);
+              }
+            if (!visible.contains(category)) visible.add(category);
+            String name = data.optString("name", category);
+            if (parental.enabled() && !parental.unlocked())
+              parental.require(() -> showCategoryOptions(kind, category, name, visible));
+            else showCategoryOptions(kind, category, name, visible);
+          }
           break;
         }
       case "organize":
@@ -963,7 +993,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.4");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.5");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;
@@ -1087,7 +1117,158 @@ public class MainActivity extends Activity {
     labels.add(tr("Parental controls", "الرقابة الأبوية"));
     icons.add("⛨");
     actions.add(() -> parental.settings(accountKey(), kind, item.category));
-    showOptionsSheet(item, kind, labels, icons, actions, generation);
+    showOptionsSheet(
+        item.name,
+        kind.equals("live")
+            ? tr("Live channel", "قناة مباشرة")
+            : kind.equals("vod") ? tr("Movie", "فيلم") : tr("Series", "مسلسل"),
+        item,
+        labels,
+        icons,
+        actions,
+        generation);
+  }
+
+  /** Long-press options for one real category (hide / move / PIN lock). */
+  private void showCategoryOptions(
+      String kind, String category, String name, List<String> visible) {
+    if (account == null) return;
+    int generation = accountGeneration;
+    int index = visible.indexOf(category);
+    boolean stored = parental.categoryStored(accountKey(), kind, category);
+    List<String> labels = new ArrayList<>();
+    List<String> icons = new ArrayList<>();
+    List<Runnable> actions = new ArrayList<>();
+    labels.add(tr("Open category", "فتح القسم"));
+    icons.add("▦");
+    actions.add(
+        () -> {
+          try {
+            dispatch(
+                "unlockCategory",
+                new JSONObject().put("kind", kind).put("category", category));
+          } catch (Exception e) {
+            error(safe(e), "");
+          }
+        });
+    if (index > 0) {
+      labels.add(tr("Move up", "نقل لأعلى"));
+      icons.add("↑");
+      actions.add(() -> editCategoryLayout(kind, category, visible, "up"));
+      labels.add(tr("Move to top", "نقل للبداية"));
+      icons.add("⇑");
+      actions.add(() -> editCategoryLayout(kind, category, visible, "top"));
+    }
+    if (index >= 0 && index < visible.size() - 1) {
+      labels.add(tr("Move down", "نقل لأسفل"));
+      icons.add("↓");
+      actions.add(() -> editCategoryLayout(kind, category, visible, "down"));
+    }
+    labels.add(tr("Hide category", "إخفاء القسم"));
+    icons.add("⊘");
+    actions.add(
+        () ->
+            new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setMessage(
+                    tr(
+                        "Hide this category? Restore it through Settings > Show / hide"
+                            + " categories and channels.",
+                        "إخفاء هذا القسم؟ يمكنك إظهاره مجددًا من الإعدادات ← إظهار وإخفاء"
+                            + " الباقات والقنوات."))
+                .setPositiveButton(
+                    tr("Hide", "إخفاء"),
+                    (d, w) -> editCategoryLayout(kind, category, visible, "hide"))
+                .setNegativeButton(tr("Cancel", "إلغاء"), null)
+                .show());
+    labels.add(
+        stored
+            ? tr("Remove PIN lock", "إلغاء قفل الرمز")
+            : parental.enabled()
+                ? tr("Lock with PIN", "قفل برمز")
+                : tr("Lock with PIN (create PIN)", "قفل برمز (إنشاء رقم سري)"));
+    icons.add(stored ? "🔓" : "🔒");
+    actions.add(
+        () ->
+            parental.toggleCategory(
+                accountKey(),
+                kind,
+                category,
+                () -> {
+                  boolean nowStored = parental.categoryStored(accountKey(), kind, category);
+                  emitCategoryFocus(kind, category);
+                  Toast.makeText(
+                          this,
+                          nowStored
+                              ? tr(
+                                  "Category locked. Opening it asks for the PIN.",
+                                  "تم قفل القسم. فتحه سيطلب الرقم السري.")
+                              : tr("PIN lock removed.", "تم إلغاء قفل الرمز."),
+                          0)
+                      .show();
+                }));
+    labels.add(tr("Show / hide categories", "إظهار وإخفاء الباقات"));
+    icons.add("⚙");
+    actions.add(() -> organizeMenu(kind));
+    String section =
+        kind.equals("live")
+            ? tr("Live TV category", "قسم بث مباشر")
+            : kind.equals("vod")
+                ? tr("Movies category", "قسم أفلام")
+                : tr("Series category", "قسم مسلسلات");
+    showOptionsSheet(name, section, null, labels, icons, actions, generation);
+  }
+
+  private void emitCategoryFocus(String kind, String category) {
+    try {
+      emit("categoryFocus", new JSONObject().put("kind", kind).put("category", category));
+    } catch (Exception ignored) {
+    }
+  }
+
+  private void editCategoryLayout(
+      String kind, String category, List<String> visible, String action) {
+    if (parental.manages()) {
+      parental.require(() -> editCategoryLayout(kind, category, visible, action));
+      return;
+    }
+    int index = visible.indexOf(category);
+    CatalogLayout value = layout(kind);
+    String focus = category;
+    String message;
+    switch (action) {
+      case "hide":
+        value.hide(true, category, true);
+        focus =
+            index >= 0 && index + 1 < visible.size()
+                ? visible.get(index + 1)
+                : index > 0 ? visible.get(index - 1) : "";
+        message =
+            tr(
+                "Hidden. Restore it from Show / hide in Settings.",
+                "تم الإخفاء. يمكنك إظهاره من إظهار وإخفاء في الإعدادات.");
+        break;
+      case "up":
+        if (index > 0) value.move(true, category, visible.get(index - 1), visible);
+        message = tr("Moved up.", "تم النقل لأعلى.");
+        break;
+      case "down":
+        if (index >= 0 && index < visible.size() - 1)
+          value.move(
+              true,
+              category,
+              index + 2 < visible.size() ? visible.get(index + 2) : null,
+              visible);
+        message = tr("Moved down.", "تم النقل لأسفل.");
+        break;
+      default:
+        if (!visible.isEmpty()) value.move(true, category, visible.get(0), visible);
+        message = tr("Moved to the top.", "تم النقل للبداية.");
+        break;
+    }
+    emitCategoryFocus(kind, focus);
+    saveLayout(kind, value);
+    Toast.makeText(this, message, 0).show();
   }
 
   /**
@@ -1096,8 +1277,9 @@ public class MainActivity extends Activity {
    * both themes. Back / outside tap dismisses and focus returns to the row underneath.
    */
   private void showOptionsSheet(
+      String title,
+      String subtitleText,
       Provider.Item item,
-      String kind,
       List<String> labels,
       List<String> icons,
       List<Runnable> actions,
@@ -1129,7 +1311,7 @@ public class MainActivity extends Activity {
     logoBg.setCornerRadius(dp(14));
     logoBox.setBackground(logoBg);
     TextView initial = new TextView(this);
-    initial.setText(item.name == null || item.name.isEmpty() ? "?" : item.name.substring(0, 1));
+    initial.setText(title == null || title.isEmpty() ? "?" : title.substring(0, 1));
     initial.setTextColor(accent);
     initial.setTextSize(24);
     initial.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1144,7 +1326,7 @@ public class MainActivity extends Activity {
     titles.setOrientation(LinearLayout.VERTICAL);
     titles.setPadding(dp(14), 0, dp(14), 0);
     TextView name = new TextView(this);
-    name.setText(item.name);
+    name.setText(title);
     name.setTextColor(ink);
     name.setTextSize(19);
     name.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1152,10 +1334,7 @@ public class MainActivity extends Activity {
     name.setEllipsize(android.text.TextUtils.TruncateAt.END);
     titles.addView(name);
     TextView subtitle = new TextView(this);
-    subtitle.setText(
-        kind.equals("live")
-            ? tr("Live channel", "قناة مباشرة")
-            : kind.equals("vod") ? tr("Movie", "فيلم") : tr("Series", "مسلسل"));
+    subtitle.setText(subtitleText);
     subtitle.setTextColor(muted);
     subtitle.setTextSize(13);
     titles.addView(subtitle);
@@ -1200,7 +1379,7 @@ public class MainActivity extends Activity {
       dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
     if (first != null) first.requestFocus();
-    loadOptionsLogo(item, logo, dialog);
+    if (item != null) loadOptionsLogo(item, logo, dialog);
   }
 
   private Button optionsRow(String text, int ink, int fill, int accent, int onAccent) {

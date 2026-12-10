@@ -84,7 +84,11 @@ function boot() {
     "posters render from first chunk, before catalogEnd",
   );
   b.event("catalogEnd", { request: req, kind: "series" });
-  assert.equal(b.d.activeElement.dataset.open, "folder:5", "focus on content");
+  assert.equal(
+    b.d.activeElement.dataset.category,
+    "7",
+    "focus on first real category below Favorites/Recently watched",
+  );
 
   // Last-watched episode is in season 2, so the picker defaults to season 2.
   b.event("history", {

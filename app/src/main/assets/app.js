@@ -111,6 +111,7 @@ const state = {
   episodeSeason: null,
   episodeParentId: "",
   pendingAt: {},
+  pendingCategoryFocus: null,
   limit: 72,
   modal: null,
   formMode: "XTREAM",
@@ -187,7 +188,7 @@ function requestLibrary(kind, cat = "*", refresh = false) {
   delete state.errors[k];
   call("catalog", { kind, category: cat, request, refresh });
 }
-function openPage(page, refresh = false) {
+function openPage(page, refresh = false, focusFirstCategory = true) {
   if (!state.connected) {
     showAccounts();
     return;
@@ -218,6 +219,10 @@ function openPage(page, refresh = false) {
   state.episodeSeason = null;
   state.episodeParentId = "";
   state.limit = 72;
+  state.pendingCategoryFocus =
+    focusFirstCategory && ["live", "vod", "series"].includes(page)
+      ? { kind: page, category: null, initial: true }
+      : null;
   $("#main").scrollTop = 0;
   if (["live", "vod", "series"].includes(page) && !library(page))
     requestLibrary(page);
@@ -262,6 +267,41 @@ function reportPreviewBounds() {
     height: r.height,
     viewport: innerWidth,
   });
+}
+function realCategoryButtons() {
+  return [
+    ...document.querySelectorAll(
+      ".category-rows [data-category], .categories > [data-category]",
+    ),
+  ].filter((b) => b.dataset.category !== "*");
+}
+function applyPendingCategoryFocus() {
+  const pending = state.pendingCategoryFocus;
+  if (!pending || state.modal || state.page !== pending.kind) return false;
+  if (state.deviceMode !== "tv") {
+    state.pendingCategoryFocus = null;
+    return false;
+  }
+  const buttons = realCategoryButtons();
+  if (!buttons.length) {
+    // Categories may not have arrived yet (progressive catalogue); keep
+    // waiting unless we know this section only has the pseudo-rows.
+    if (state.categories[pending.kind]) state.pendingCategoryFocus = null;
+    return false;
+  }
+  const target =
+    buttons.find((b) => b.dataset.category === pending.category) || buttons[0];
+  state.pendingCategoryFocus = null;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "nearest" });
+  return true;
+}
+function categoryLockHTML(c) {
+  return c.locked
+    ? '<span class="category-lock" aria-label="' +
+        esc(I18n.translate("مقفل برمز")) +
+        '">🔒</span>'
+    : "";
 }
 function liveBrowserHTML() {
   const all = library("live"),
@@ -384,6 +424,7 @@ function liveBrowserHTML() {
           ">" +
           esc(c.name) +
           "</span>" +
+          categoryLockHTML(c) +
           (all
             ? "<small>" +
               (c.id === "*" ? all.length : counts[c.id] || 0) +
@@ -938,6 +979,7 @@ function catalogHTML() {
             ">" +
             esc(c.name) +
             "</span>" +
+            categoryLockHTML(c) +
             (count(c) === null ? "" : "<small>" + count(c) + "</small>") +
             "</button>",
         )
@@ -1137,6 +1179,7 @@ function installSearchToggle() {
     head.appendChild(menu);
   }
   toggle.onclick = () => {
+    state.pendingCategoryFocus = null;
     state.searchOpen = !state.searchOpen;
     render();
     if (state.searchOpen) $("#sectionSearch")?.focus();
@@ -1240,10 +1283,12 @@ function render() {
         } catch (e) {}
     } else restorePlaybackFocus();
   }
+  applyPendingCategoryFocus();
   clock();
   reportPreviewBounds();
 }
 function selectCategory(category) {
+  state.pendingCategoryFocus = null;
   if (state.page === "live") state.liveFilter = "all";
   if (state.parentalEnabled && !state.parentalUnlocked) {
     call("unlockCategory", { kind: state.page, category });
@@ -1379,9 +1424,24 @@ function wireContent() {
       (b) =>
         (b.onclick = () => toggleFavorite(b.dataset.kind, b.dataset.favorite)),
     );
-  document
-    .querySelectorAll("[data-category]")
-    .forEach((b) => (b.onclick = () => selectCategory(b.dataset.category)));
+  document.querySelectorAll("[data-category]").forEach((b) => {
+    b.onclick = () => selectCategory(b.dataset.category);
+    // Real categories get long-press options (hide / move / PIN lock).
+    // Pseudo-rows (All / Favorites / Recently watched) keep short-press only.
+    if (b.dataset.category !== "*")
+      attachLongPress(b, () => {
+        const categories = (state.categories[state.page] || []).filter(
+          (c) => c.id !== "*",
+        );
+        const found = categories.find((c) => c.id === b.dataset.category);
+        call("categoryOptions", {
+          kind: state.page,
+          category: b.dataset.category,
+          name: found ? found.name : "",
+          visible: categories.map((c) => c.id),
+        });
+      });
+  });
   $("#refreshLibrary") &&
     ($("#refreshLibrary").onclick = () => {
       requestLibrary(state.page, state.category, true);
@@ -1392,7 +1452,8 @@ function wireContent() {
       state.limit += 72;
       render();
     });
-  $("#backSeries") && ($("#backSeries").onclick = () => openPage("series"));
+  $("#backSeries") &&
+    ($("#backSeries").onclick = () => openPage("series", false, false));
   $("#sectionSearch") &&
     ($("#sectionSearch").onkeydown = (e) => {
       if (e.key === "Enter") {
@@ -1846,7 +1907,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.4 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.5 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;
@@ -2064,19 +2125,22 @@ window.NativeEvents = function (raw) {
     }
     delete state.requests[d.request];
     render();
-    // First open: focus was auto-parked on a header icon while loading.
-    // Hand it to the content so OK/arrows act on the section itself.
-    const active = document.activeElement;
-    if (
-      !state.modal &&
-      (state.page === r.kind || (r.episodes && state.page === "episodes")) &&
-      (!active ||
-        active === document.body ||
-        ["organizeCatalog", "refreshLibrary", "backSeries"].includes(active.id))
-    )
-      document.querySelector("#content [data-open]")?.focus({
-        preventScroll: true,
-      });
+    // Entering a section focuses its first real category (below Favorites /
+    // Recently watched). Only when there is no such category does focus fall
+    // back to the first content card, as before.
+    if (!applyPendingCategoryFocus() && !state.pendingCategoryFocus) {
+      const active = document.activeElement;
+      if (
+        !state.modal &&
+        (state.page === r.kind || (r.episodes && state.page === "episodes")) &&
+        (!active ||
+          active === document.body ||
+          ["organizeCatalog", "refreshLibrary", "backSeries"].includes(active.id))
+      )
+        document.querySelector("#content [data-open]")?.focus({
+          preventScroll: true,
+        });
+    }
   } else if (type === "refreshTimes") {
     if (state.connected && d.key === state.connected.key) {
       state.lastRefresh = d.times || state.lastRefresh;
@@ -2125,11 +2189,27 @@ window.NativeEvents = function (raw) {
     if (["live", "vod", "series"].includes(state.page))
       requestLibrary(state.page);
     render();
+  } else if (type === "categoryFocus") {
+    // After hide/move/lock from the category options sheet, land back on the
+    // moved category (or the next visible one after a hide).
+    if (d.kind === state.page) {
+      state.pendingCategoryFocus = {
+        kind: d.kind,
+        category: d.category || null,
+        initial: false,
+      };
+      applyPendingCategoryFocus();
+    }
   } else if (type === "sectionUnlocked") {
     state.parentalUnlocked = true;
     openPage(d.kind);
     if (d.category && d.category !== "*") {
       state.category = d.category;
+      state.pendingCategoryFocus = {
+        kind: d.kind,
+        category: d.category,
+        initial: false,
+      };
       requestLibrary(d.kind, d.category);
       render();
     }
@@ -2347,7 +2427,7 @@ window.onNativeBack = function () {
     return true;
   }
   if (state.page !== "home") {
-    openPage(state.page === "episodes" ? "series" : "home");
+    openPage(state.page === "episodes" ? "series" : "home", false, false);
     return true;
   }
   return false;
@@ -2365,6 +2445,9 @@ function focusables() {
       getComputedStyle(e).display !== "none",
   );
 }
+document.addEventListener("pointerdown", () => {
+  if (state.pendingCategoryFocus?.initial) state.pendingCategoryFocus = null;
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
@@ -2373,6 +2456,9 @@ document.addEventListener("keydown", (e) => {
   }
   if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key))
     return;
+  // The user grabbed the remote while the section was still loading; do not
+  // steal focus to the first category when the catalogue arrives.
+  if (state.pendingCategoryFocus?.initial) state.pendingCategoryFocus = null;
   const active = document.activeElement,
     vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
   // A focused <select> used to swallow every arrow (native value change),
@@ -2463,9 +2549,10 @@ document
   .querySelectorAll(".nav[data-page]")
   .forEach((b) => (b.onclick = () => openPage(b.dataset.page)));
 $("#libraryBack").onclick = () =>
-  openPage(state.page === "episodes" ? "series" : "home");
+  openPage(state.page === "episodes" ? "series" : "home", false, false);
 $("#homeSearch").onclick = () => {
   openPage("live");
+  state.pendingCategoryFocus = null;
   state.searchOpen = true;
   render();
   $("#sectionSearch")?.focus();

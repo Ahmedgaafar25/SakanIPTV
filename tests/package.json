@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "test": "cd .. && node tests/ui-dom-check.cjs && node tests/player-features.cjs && node tests/minimal-home.cjs && node tests/channel-options.cjs && node tests/preview-progress.cjs && node tests/section-collections.cjs && node tests/focus-search.cjs && node tests/reference-layout.cjs && node tests/device-mode.cjs && node tests/login-startup.cjs && node tests/m3u-settings.cjs && node tests/home-recents.cjs && node tests/tv-fixes.cjs"
+    "test": "cd .. && node tests/ui-dom-check.cjs && node tests/player-features.cjs && node tests/minimal-home.cjs && node tests/channel-options.cjs && node tests/preview-progress.cjs && node tests/section-collections.cjs && node tests/focus-search.cjs && node tests/reference-layout.cjs && node tests/device-mode.cjs && node tests/login-startup.cjs && node tests/m3u-settings.cjs && node tests/home-recents.cjs && node tests/tv-fixes.cjs && node tests/category-options.cjs"
   },
   "devDependencies": {
     "jsdom": "26.0.0"
