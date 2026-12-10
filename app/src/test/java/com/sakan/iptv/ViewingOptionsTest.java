@@ -79,6 +79,30 @@ public class ViewingOptionsTest {
   }
 
   @Test
+  public void bulkHideAndShowAllPersistAndStayScoped() {
+    CatalogLayout l =
+        new CatalogLayout("{\"hiddenCategories\":[\"old\"],\"categoryOrder\":[\"b\",\"a\"]}");
+    List<String> cats = Arrays.asList("a", "b", "c");
+    l.hideAll(true, cats);
+    l.hideAll(true, cats);
+    assertEquals(3, l.hiddenCount(true, cats));
+    assertTrue(l.hidden(true, "old"));
+    CatalogLayout restored = new CatalogLayout(l.toString());
+    assertEquals(3, restored.hiddenCount(true, cats));
+    restored.hideAll(false, Arrays.asList("item:1", "item:2"));
+    restored.showAll(true);
+    assertEquals(0, restored.hiddenCount(true, cats));
+    assertFalse(restored.hidden(true, "old"));
+    assertTrue(restored.hidden(false, "item:1"));
+    assertEquals(Arrays.asList("b", "a", "c"), restored.ordered(true, cats));
+    CatalogLayout again = new CatalogLayout(restored.toString());
+    assertEquals(0, again.hiddenCount(true, cats));
+    assertTrue(again.hidden(false, "item:2"));
+    again.showAll(false);
+    assertEquals(0, again.hiddenCount(false, Arrays.asList("item:1", "item:2")));
+  }
+
+  @Test
   public void damagedSettingsAndDuplicateIdsDoNotLoseNewProviderItems() {
     CatalogLayout damaged = new CatalogLayout("not json");
     assertEquals(Arrays.asList("a", "b"), damaged.ordered(true, Arrays.asList("a", "b")));

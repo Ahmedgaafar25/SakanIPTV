@@ -331,7 +331,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.0")
+              .put("version", "1.16.1")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -432,7 +432,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.0");
+                    : "SakanIPTV/1.16.1");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -620,9 +620,13 @@ public class MainActivity extends Activity {
           break;
         }
       case "organize":
-        if (parental.enabled() && !parental.unlocked()) parental.require(this::organizeMenu);
-        else organizeMenu();
-        break;
+        {
+          String organizeKind = data.optString("kind", "live");
+          if (parental.enabled() && !parental.unlocked())
+            parental.require(() -> organizeMenu(organizeKind));
+          else organizeMenu(organizeKind);
+          break;
+        }
       case "guide":
         {
           Provider.Item channel = store.get("live:" + data.optString("uid"));
@@ -951,7 +955,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.0");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.1");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;
@@ -1058,10 +1062,10 @@ public class MainActivity extends Activity {
                 .setTitle(item.name)
                 .setMessage(
                     tr(
-                        "Hide this item? Restore it through Settings > Organize channels and"
-                            + " categories.",
-                        "إخفاء هذا العنصر؟ يمكنك إظهاره مجددًا من الإعدادات ← ترتيب القنوات"
-                            + " والباقات."))
+                        "Hide this item? Restore it through Settings > Show / hide categories"
+                            + " and channels.",
+                        "إخفاء هذا العنصر؟ يمكنك إظهاره مجددًا من الإعدادات ← إظهار وإخفاء"
+                            + " الباقات والقنوات."))
                 .setPositiveButton(tr("Hide", "إخفاء"), (d, w) -> editItemLayout(kind, item, true))
                 .setNegativeButton(tr("Cancel", "إلغاء"), null)
                 .show());
@@ -1106,8 +1110,8 @@ public class MainActivity extends Activity {
             this,
             hide
                 ? tr(
-                    "Hidden. Restore it from Organize.",
-                    "تم الإخفاء. يمكنك إظهاره من ترتيب القوائم.")
+                    "Hidden. Restore it from Show / hide in Settings.",
+                    "تم الإخفاء. يمكنك إظهاره من إظهار وإخفاء في الإعدادات.")
                 : tr("Moved to the top.", "تم النقل للبداية."),
             0)
         .show();
@@ -3171,9 +3175,9 @@ public class MainActivity extends Activity {
         l(
             export
                 ? "ستُحفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور تختارها. احتفظ بها،"
-                      + " فلا يمكن استعادة الملف بدونها."
+                    + " فلا يمكن استعادة الملف بدونها."
                 : "اختر ملف النسخة الاحتياطية ثم أدخل كلمة المرور التي حُفظ بها. سيتم استبدال"
-                      + " الحسابات والإعدادات الحالية."));
+                    + " الحسابات والإعدادات الحالية."));
     layout.addView(note);
     EditText password = backupPasswordField("كلمة مرور النسخة الاحتياطية");
     layout.addView(password);
@@ -3407,192 +3411,486 @@ public class MainActivity extends Activity {
         .show();
   }
 
-  private void organizeMenu() {
+  private void organizeMenu(String requestedKind) {
     if (api == null) {
       Toast.makeText(this, tr("Connect an account first.", "اتصل بحساب أولًا."), 0).show();
       return;
     }
-    new AlertDialog.Builder(this)
-        .setTitle(tr("Organize channels and categories", "ترتيب القنوات والباقات"))
-        .setItems(
-            new String[] {
-              tr("Live TV", "البث المباشر"), tr("Movies", "الأفلام"), tr("Series", "المسلسلات")
-            },
-            (d, w) -> {
-              String kind = new String[] {"live", "vod", "series"}[w];
-              if (kind.equals("series") && (api.macMode || api.m3uMode)) {
-                Toast.makeText(this, l("المسلسلات متاحة حاليًا لحسابات Xtream"), 1).show();
-                return;
+    String kind =
+        Arrays.asList("live", "vod", "series").contains(requestedKind) ? requestedKind : "live";
+    if (kind.equals("series") && (api.macMode || api.m3uMode)) kind = "live";
+    new ShowHideEditor(kind, true).show();
+  }
+
+  /**
+   * Screenshot-style show/hide screen: section + categories/channels selectors, search, Show all /
+   * Hide all, and one-tap eye toggles. Long-press a row to reorder. Every change saves immediately
+   * through the existing per-account {@link CatalogLayout}, so hidden categories keep excluding
+   * their channels from the catalogue, search, favorites, the in-player drawer and channel up/down.
+   */
+  private final class ShowHideEditor {
+    private final int generation = accountGeneration;
+    private final boolean dark = prefs().getString("theme", "light").equals("dark");
+    private final Map<String, LinkedHashMap<String, String>> loaded = new HashMap<>();
+    private final List<String> visible = new ArrayList<>();
+    private String kind;
+    private boolean categories;
+    private LinkedHashMap<String, String> names = new LinkedHashMap<>();
+    private CatalogLayout value;
+    private int loadToken = 0;
+    private boolean loading = false;
+    private AlertDialog dialog;
+    private EditText query;
+    private TextView counts;
+    private ListView list;
+    private Button showAllButton;
+    private Button hideAllButton;
+    private final Map<String, Button> sectionButtons = new HashMap<>();
+    private final Button[] typeButtons = new Button[2];
+    private BaseAdapter adapter;
+
+    ShowHideEditor(String kind, boolean categories) {
+      this.kind = kind;
+      this.categories = categories;
+      this.value = layout(kind);
+    }
+
+    private int ink() {
+      return dark ? Color.WHITE : Color.rgb(21, 61, 80);
+    }
+
+    private int mutedInk() {
+      return dark ? Color.rgb(176, 190, 205) : Color.rgb(90, 110, 125);
+    }
+
+    private int accent() {
+      return dark ? Color.rgb(255, 193, 7) : Color.rgb(49, 95, 169);
+    }
+
+    private Button toggleButton(String label, Runnable action) {
+      Button button = new Button(MainActivity.this);
+      button.setText(label);
+      button.setTextSize(15);
+      button.setAllCaps(false);
+      button.setFocusable(true);
+      button.setOnClickListener(v -> action.run());
+      return button;
+    }
+
+    private void styleToggles() {
+      for (Map.Entry<String, Button> entry : sectionButtons.entrySet()) {
+        boolean selected = entry.getKey().equals(kind);
+        Button button = entry.getValue();
+        String label = (String) button.getTag();
+        button.setText((selected ? "● " : "") + label);
+        button.setTextColor(selected ? accent() : mutedInk());
+        button.setTypeface(null, selected ? android.graphics.Typeface.BOLD : 0);
+      }
+      for (int i = 0; i < typeButtons.length; i++) {
+        boolean selected = (i == 0) == categories;
+        Button button = typeButtons[i];
+        button.setText((selected ? "● " : "") + button.getTag());
+        button.setTextColor(selected ? accent() : mutedInk());
+        button.setTypeface(null, selected ? android.graphics.Typeface.BOLD : 0);
+      }
+      typeButtons[1].setText(
+          (categories ? "" : "● ")
+              + (kind.equals("live") ? tr("Channels", "القنوات") : tr("Titles", "العناوين")));
+    }
+
+    void show() {
+      LinearLayout content = new LinearLayout(MainActivity.this);
+      content.setOrientation(1);
+      content.setPadding(dp(12), dp(6), dp(12), dp(6));
+
+      LinearLayout sections = new LinearLayout(MainActivity.this);
+      sections.setOrientation(0);
+      String[][] sectionDefs = {
+        {"live", tr("Live TV", "البث المباشر")},
+        {"vod", tr("Movies", "الأفلام")},
+        {"series", tr("Series", "المسلسلات")}
+      };
+      for (String[] def : sectionDefs) {
+        String target = def[0];
+        Button button = toggleButton(def[1], () -> switchTo(target, categories));
+        button.setTag(def[1]);
+        sectionButtons.put(target, button);
+        sections.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+      }
+      content.addView(sections);
+
+      LinearLayout types = new LinearLayout(MainActivity.this);
+      types.setOrientation(0);
+      typeButtons[0] = toggleButton(tr("Categories", "الباقات"), () -> switchTo(kind, true));
+      typeButtons[0].setTag(tr("Categories", "الباقات"));
+      typeButtons[1] = toggleButton(tr("Channels", "القنوات"), () -> switchTo(kind, false));
+      typeButtons[1].setTag(tr("Channels", "القنوات"));
+      types.addView(typeButtons[0], new LinearLayout.LayoutParams(0, -2, 1));
+      types.addView(typeButtons[1], new LinearLayout.LayoutParams(0, -2, 1));
+      content.addView(types);
+
+      query = new EditText(MainActivity.this);
+      query.setSingleLine(true);
+      query.setHint(
+          tr(
+              "Search · tap a row to show/hide · long-press to reorder",
+              "بحث · اضغط على صف للإظهار/الإخفاء · اضغط مطولًا للترتيب"));
+      query.setTextColor(ink());
+      query.setHintTextColor(mutedInk());
+      content.addView(query);
+
+      counts = new TextView(MainActivity.this);
+      counts.setTextColor(mutedInk());
+      counts.setTextSize(14);
+      counts.setPadding(0, dp(4), 0, dp(4));
+      content.addView(counts);
+
+      LinearLayout bulk = new LinearLayout(MainActivity.this);
+      bulk.setOrientation(0);
+      showAllButton = toggleButton(tr("Show all", "إظهار الكل"), this::showAll);
+      hideAllButton = toggleButton(tr("Hide all", "إخفاء الكل"), this::confirmHideAll);
+      bulk.addView(showAllButton, new LinearLayout.LayoutParams(0, -2, 1));
+      bulk.addView(hideAllButton, new LinearLayout.LayoutParams(0, -2, 1));
+      content.addView(bulk);
+
+      list = new ListView(MainActivity.this);
+      list.setChoiceMode(ListView.CHOICE_MODE_NONE);
+      content.addView(list, new LinearLayout.LayoutParams(-1, dp(320)));
+      adapter =
+          new BaseAdapter() {
+            @Override
+            public int getCount() {
+              return visible.size();
+            }
+
+            @Override
+            public Object getItem(int position) {
+              return visible.get(position);
+            }
+
+            @Override
+            public long getItemId(int position) {
+              return position;
+            }
+
+            @Override
+            public View getView(int position, View convert, ViewGroup parent) {
+              LinearLayout row;
+              TextView name;
+              TextView eye;
+              if (convert instanceof LinearLayout) {
+                row = (LinearLayout) convert;
+                name = (TextView) row.getChildAt(0);
+                eye = (TextView) row.getChildAt(1);
+              } else {
+                row = new LinearLayout(MainActivity.this);
+                row.setOrientation(0);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(6), dp(10), dp(6));
+                row.setMinimumHeight(dp(56));
+                name = new TextView(MainActivity.this);
+                name.setTextSize(16);
+                row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+                eye = new TextView(MainActivity.this);
+                eye.setTextSize(20);
+                eye.setPadding(dp(12), 0, dp(4), 0);
+                row.addView(eye);
               }
-              new AlertDialog.Builder(this)
-                  .setTitle(tr("Organize", "ترتيب"))
-                  .setItems(
-                      new String[] {
-                        tr("Categories", "الباقات"),
-                        kind.equals("live") ? tr("Channels", "القنوات") : tr("Titles", "العناوين")
-                      },
-                      (dialog, n) -> loadLayoutEditor(kind, n == 0))
-                  .show();
-            })
-        .setNegativeButton(tr("Close", "إغلاق"), null)
-        .show();
-  }
-
-  private void loadLayoutEditor(String kind, boolean categories) {
-    Provider client = api;
-    int generation = accountGeneration;
-    AlertDialog progress =
-        new AlertDialog.Builder(this)
-            .setMessage(tr("Loading your library…", "جارٍ تحميل مكتبتك…"))
-            .setNegativeButton(tr("Cancel", "إلغاء"), null)
-            .create();
-    progress.show();
-    workers.submit(
-        () -> {
-          try {
-            LinkedHashMap<String, String> rows = new LinkedHashMap<>();
-            if (categories) {
-              rows.putAll(client.categories(kind));
-              rows.remove("*");
-            } else {
-              List<Provider.Item> items = cache.get(kind + ":*");
-              if (items == null) items = client.items(kind, "*");
-              for (Provider.Item item : items)
-                rows.put((item.folder ? "folder:" : "item:") + item.id, item.name);
+              String id = visible.get(position);
+              boolean hidden = value.hidden(categories, id);
+              name.setText((hidden ? tr("[Hidden] ", "[مخفي] ") : "") + nameOf(id));
+              name.setTextColor(hidden ? mutedInk() : ink());
+              name.setPaintFlags(
+                  hidden
+                      ? name.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                      : name.getPaintFlags() & ~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+              eye.setText(hidden ? "🙈" : "👁");
+              eye.setTextColor(hidden ? mutedInk() : accent());
+              row.setAlpha(hidden ? 0.55f : 1f);
+              row.setContentDescription(
+                  nameOf(id)
+                      + " · "
+                      + (hidden
+                          ? tr("hidden, tap to show", "مخفي، اضغط للإظهار")
+                          : tr("visible, tap to hide", "ظاهر، اضغط للإخفاء")));
+              return row;
             }
-            main.post(
-                () -> {
-                  if (generation != accountGeneration || destroyed || !progress.isShowing()) return;
-                  progress.dismiss();
-                  editLayout(kind, categories, rows, generation);
-                });
-          } catch (Exception e) {
-            main.post(
-                () -> {
-                  if (progress.isShowing()) {
-                    progress.dismiss();
-                    Toast.makeText(this, safe(e), 1).show();
-                  }
-                });
-          }
-        });
-  }
+          };
+      list.setAdapter(adapter);
+      list.setOnItemClickListener(
+          (parent, view, position, rowId) -> {
+            if (loading || position >= visible.size() || generation != accountGeneration) return;
+            String id = visible.get(position);
+            value.hide(categories, id, !value.hidden(categories, id));
+            save();
+            refresh();
+            list.setSelection(position);
+          });
+      list.setOnItemLongClickListener(
+          (parent, view, position, rowId) -> {
+            if (loading || position >= visible.size() || generation != accountGeneration)
+              return true;
+            reorderMenu(visible.get(position), position);
+            return true;
+          });
+      query.addTextChangedListener(
+          new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int c, int n) {}
 
-  private void editLayout(
-      String kind, boolean categories, LinkedHashMap<String, String> names, int generation) {
-    CatalogLayout value = layout(kind);
-    LinearLayout content = new LinearLayout(this);
-    content.setOrientation(1);
-    content.setPadding(dp(10), dp(6), dp(10), dp(6));
-    EditText query = new EditText(this);
-    query.setSingleLine(true);
-    query.setHint(tr("Search · tap a row to move or hide", "بحث · اضغط على عنصر لنقله أو إخفائه"));
-    content.addView(query);
-    TextView hint = new TextView(this);
-    hint.setText(
-        tr(
-            "Hidden entries stay here so you can show them again. Changes save immediately.",
-            "العناصر المخفية تبقى هنا لإظهارها مجددًا. التغييرات تُحفظ فورًا."));
-    hint.setTextColor(Color.LTGRAY);
-    content.addView(hint);
-    ListView list = new ListView(this);
-    content.addView(list, new LinearLayout.LayoutParams(-1, dp(300)));
-    List<String> visible = new ArrayList<>();
-    Runnable refresh =
-        () -> {
-          visible.clear();
-          List<String> labels = new ArrayList<>();
-          String q = query.getText().toString().toLowerCase(Locale.ROOT);
-          for (String id : value.ordered(categories, names.keySet()))
-            if (names.get(id).toLowerCase(Locale.ROOT).contains(q)) {
-              visible.add(id);
-              labels.add(
-                  (value.hidden(categories, id) ? tr("[Hidden] ", "[مخفي] ") : "") + names.get(id));
+            public void afterTextChanged(android.text.Editable e) {}
+
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+              refresh();
             }
-          list.setAdapter(nativeAdapter(labels));
-        };
-    Runnable save =
-        () -> {
-          if (generation == accountGeneration) {
-            saveLayout(kind, value);
-            refresh.run();
-          }
-        };
-    AlertDialog editor =
-        new AlertDialog.Builder(this)
-            .setTitle(
-                categories
-                    ? tr("Organize categories", "ترتيب الباقات")
-                    : tr("Organize titles / channels", "ترتيب العناوين / القنوات"))
-            .setView(content)
-            .setPositiveButton(tr("Done", "تم"), null)
-            .setNeutralButton(tr("Reset", "استعادة الافتراضي"), null)
-            .create();
-    query.addTextChangedListener(
-        new android.text.TextWatcher() {
-          public void beforeTextChanged(CharSequence s, int a, int c, int n) {}
+          });
 
-          public void afterTextChanged(android.text.Editable e) {}
+      AlertDialog.Builder builder =
+          new AlertDialog.Builder(
+              MainActivity.this,
+              dark
+                  ? android.R.style.Theme_Material_Dialog_Alert
+                  : android.R.style.Theme_Material_Light_Dialog_Alert);
+      dialog =
+          builder
+              .setTitle(tr("Show / hide categories and channels", "إظهار وإخفاء الباقات والقنوات"))
+              .setView(content)
+              .setPositiveButton(tr("Done", "تم"), null)
+              .setNeutralButton(tr("Reset", "استعادة الافتراضي"), null)
+              .create();
+      dialog.setOnShowListener(
+          d ->
+              dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> confirmReset()));
+      dialog.show();
+      styleToggles();
+      load();
+    }
 
-          public void onTextChanged(CharSequence s, int a, int b, int c) {
-            refresh.run();
-          }
-        });
-    list.setOnItemClickListener(
-        (p, v, n, rowId) -> {
-          if (n >= visible.size() || generation != accountGeneration) return;
-          String id = visible.get(n);
-          new AlertDialog.Builder(this)
-              .setTitle(names.get(id))
-              .setItems(
-                  new String[] {
-                    value.hidden(categories, id) ? tr("Show", "إظهار") : tr("Hide", "إخفاء"),
-                    tr("Move up", "نقل لأعلى"),
-                    tr("Move down", "نقل لأسفل"),
-                    tr("Move to top", "نقل للبداية")
-                  },
-                  (d, action) -> {
-                    if (generation != accountGeneration) return;
-                    if (action == 0) value.hide(categories, id, !value.hidden(categories, id));
-                    else {
-                      List<String> ordered = value.ordered(categories, names.keySet());
-                      int at = ordered.indexOf(id);
-                      if (action == 1 && at > 0)
-                        value.move(categories, id, ordered.get(at - 1), names.keySet());
-                      else if (action == 2 && at < ordered.size() - 1)
-                        value.move(
-                            categories,
-                            id,
-                            at + 2 < ordered.size() ? ordered.get(at + 2) : null,
-                            names.keySet());
-                      else if (action == 3 && !ordered.isEmpty())
-                        value.move(categories, id, ordered.get(0), names.keySet());
-                    }
-                    save.run();
-                  })
-              .show();
-        });
-    editor.setOnShowListener(
-        d ->
-            editor
-                .getButton(AlertDialog.BUTTON_NEUTRAL)
-                .setOnClickListener(
-                    v ->
-                        new AlertDialog.Builder(this)
-                            .setMessage(
-                                tr(
-                                    "Restore provider order and show all entries in this list?",
-                                    "استعادة ترتيب المزوّد وإظهار كل عناصر هذه القائمة؟"))
-                            .setPositiveButton(
-                                tr("Reset", "استعادة الافتراضي"),
-                                (confirm, w) -> {
-                                  value.reset(categories);
-                                  save.run();
-                                })
-                            .setNegativeButton(tr("Cancel", "إلغاء"), null)
-                            .show()));
-    editor.show();
-    refresh.run();
+    private String sectionLabel(String target) {
+      return target.equals("live")
+          ? tr("Live TV", "البث المباشر")
+          : target.equals("vod") ? tr("Movies", "الأفلام") : tr("Series", "المسلسلات");
+    }
+
+    private String listLabel() {
+      return categories
+          ? tr("categories", "الباقات")
+          : kind.equals("live") ? tr("channels", "القنوات") : tr("titles", "العناوين");
+    }
+
+    private String nameOf(String id) {
+      String name = names.get(id);
+      return name == null ? id : name;
+    }
+
+    private void switchTo(String targetKind, boolean targetCategories) {
+      if (generation != accountGeneration) return;
+      if (targetKind.equals("series") && api != null && (api.macMode || api.m3uMode)) {
+        Toast.makeText(MainActivity.this, l("المسلسلات متاحة حاليًا لحسابات Xtream"), 1).show();
+        return;
+      }
+      if (targetKind.equals(kind) && targetCategories == categories && !names.isEmpty()) return;
+      kind = targetKind;
+      categories = targetCategories;
+      value = layout(kind);
+      styleToggles();
+      load();
+    }
+
+    private void load() {
+      String key = kind + ":" + categories;
+      LinkedHashMap<String, String> cached = loaded.get(key);
+      if (cached != null) {
+        names = cached;
+        loading = false;
+        refresh();
+        return;
+      }
+      loading = true;
+      names = new LinkedHashMap<>();
+      refresh();
+      int token = ++loadToken;
+      String loadKind = kind;
+      boolean loadCategories = categories;
+      Provider client = api;
+      workers.submit(
+          () -> {
+            try {
+              LinkedHashMap<String, String> rows = new LinkedHashMap<>();
+              if (loadCategories) {
+                rows.putAll(client.categories(loadKind));
+                rows.remove("*");
+              } else {
+                List<Provider.Item> items = cache.get(loadKind + ":*");
+                if (items == null) items = client.items(loadKind, "*");
+                for (Provider.Item item : items)
+                  rows.put((item.folder ? "folder:" : "item:") + item.id, item.name);
+              }
+              main.post(
+                  () -> {
+                    if (token != loadToken
+                        || generation != accountGeneration
+                        || destroyed
+                        || !dialog.isShowing()) return;
+                    loaded.put(key, rows);
+                    names = rows;
+                    loading = false;
+                    refresh();
+                  });
+            } catch (Exception e) {
+              main.post(
+                  () -> {
+                    if (token != loadToken
+                        || generation != accountGeneration
+                        || destroyed
+                        || !dialog.isShowing()) return;
+                    loading = false;
+                    counts.setText(safe(e));
+                    Toast.makeText(MainActivity.this, safe(e), 1).show();
+                    refreshCountsOnly();
+                  });
+            }
+          });
+    }
+
+    private void refreshCountsOnly() {
+      int hidden = value.hiddenCount(categories, names.keySet());
+      counts.setText(
+          tr("Visible ", "ظاهر ")
+              + (names.size() - hidden)
+              + tr(" · Hidden ", " · مخفي ")
+              + hidden
+              + tr(" · Total ", " · الكل ")
+              + names.size());
+    }
+
+    private void refresh() {
+      visible.clear();
+      String q = query == null ? "" : query.getText().toString().trim().toLowerCase(Locale.ROOT);
+      for (String id : value.ordered(categories, names.keySet())) {
+        String name = nameOf(id);
+        if (q.isEmpty() || name.toLowerCase(Locale.ROOT).contains(q)) visible.add(id);
+      }
+      if (adapter != null) adapter.notifyDataSetChanged();
+      if (loading) {
+        counts.setText(tr("Loading your library…", "جارٍ تحميل مكتبتك…"));
+      } else {
+        refreshCountsOnly();
+        if (!q.isEmpty())
+          counts.setText(
+              counts.getText() + tr(" · Showing ", " · المعروض بالبحث ") + visible.size());
+      }
+      showAllButton.setEnabled(!loading && !names.isEmpty());
+      hideAllButton.setEnabled(!loading && !names.isEmpty());
+    }
+
+    private void save() {
+      if (generation == accountGeneration) saveLayout(kind, value);
+    }
+
+    private void showAll() {
+      if (loading || generation != accountGeneration) return;
+      value.showAll(categories);
+      save();
+      refresh();
+      showAllButton.requestFocus();
+    }
+
+    private void confirmHideAll() {
+      if (loading || names.isEmpty() || generation != accountGeneration) return;
+      new AlertDialog.Builder(
+              MainActivity.this,
+              dark
+                  ? android.R.style.Theme_Material_Dialog_Alert
+                  : android.R.style.Theme_Material_Light_Dialog_Alert)
+          .setTitle(tr("Hide all", "إخفاء الكل"))
+          .setMessage(
+              tr(
+                  "Hide all "
+                      + names.size()
+                      + " "
+                      + listLabel()
+                      + " in "
+                      + sectionLabel(kind)
+                      + ", including ones not matching your search? You can show them again"
+                      + " here at any time.",
+                  "إخفاء كل "
+                      + listLabel()
+                      + " ("
+                      + names.size()
+                      + ") في "
+                      + sectionLabel(kind)
+                      + "، بما فيها غير المطابقة لبحثك؟ يمكنك إظهارها مجددًا من هنا في أي وقت."))
+          .setPositiveButton(
+              tr("Hide all", "إخفاء الكل"),
+              (d, w) -> {
+                if (generation != accountGeneration) return;
+                value.hideAll(categories, names.keySet());
+                save();
+                refresh();
+                hideAllButton.requestFocus();
+              })
+          .setNegativeButton(tr("Cancel", "إلغاء"), null)
+          .show();
+    }
+
+    private void confirmReset() {
+      if (generation != accountGeneration) return;
+      new AlertDialog.Builder(
+              MainActivity.this,
+              dark
+                  ? android.R.style.Theme_Material_Dialog_Alert
+                  : android.R.style.Theme_Material_Light_Dialog_Alert)
+          .setMessage(
+              tr(
+                  "Restore provider order and show all entries in this list?",
+                  "استعادة ترتيب المزوّد وإظهار كل عناصر هذه القائمة؟"))
+          .setPositiveButton(
+              tr("Reset", "استعادة الافتراضي"),
+              (confirm, w) -> {
+                if (generation != accountGeneration) return;
+                value.reset(categories);
+                save();
+                refresh();
+              })
+          .setNegativeButton(tr("Cancel", "إلغاء"), null)
+          .show();
+    }
+
+    private void reorderMenu(String id, int position) {
+      new AlertDialog.Builder(
+              MainActivity.this,
+              dark
+                  ? android.R.style.Theme_Material_Dialog_Alert
+                  : android.R.style.Theme_Material_Light_Dialog_Alert)
+          .setTitle(nameOf(id))
+          .setItems(
+              new String[] {
+                tr("Move up", "نقل لأعلى"),
+                tr("Move down", "نقل لأسفل"),
+                tr("Move to top", "نقل للبداية")
+              },
+              (d, action) -> {
+                if (generation != accountGeneration) return;
+                List<String> ordered = value.ordered(categories, names.keySet());
+                int at = ordered.indexOf(id);
+                if (action == 0 && at > 0)
+                  value.move(categories, id, ordered.get(at - 1), names.keySet());
+                else if (action == 1 && at >= 0 && at < ordered.size() - 1)
+                  value.move(
+                      categories,
+                      id,
+                      at + 2 < ordered.size() ? ordered.get(at + 2) : null,
+                      names.keySet());
+                else if (action == 2 && !ordered.isEmpty())
+                  value.move(categories, id, ordered.get(0), names.keySet());
+                save();
+                refresh();
+                list.requestFocus();
+                list.setSelection(Math.min(position, Math.max(0, visible.size() - 1)));
+              })
+          .setNegativeButton(tr("Cancel", "إلغاء"), null)
+          .show();
+    }
   }
 
   private void clearWatchdog() {

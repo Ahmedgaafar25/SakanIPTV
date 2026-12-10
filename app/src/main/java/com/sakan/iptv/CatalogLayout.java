@@ -64,6 +64,26 @@ final class CatalogLayout {
     put(hiddenKey(categories), list);
   }
 
+  /** Hides every supplied id, keeping previously hidden ids that are not in the list. */
+  void hideAll(boolean categories, Collection<String> ids) {
+    List<String> list = values(hiddenKey(categories));
+    Set<String> seen = new HashSet<>(list);
+    for (String id : ids) if (id != null && !id.isEmpty() && seen.add(id)) list.add(id);
+    put(hiddenKey(categories), list);
+  }
+
+  /** Shows every entry in this list again; ordering is left untouched. */
+  void showAll(boolean categories) {
+    data.remove(hiddenKey(categories));
+    hiddenCache.remove(hiddenKey(categories));
+  }
+
+  int hiddenCount(boolean categories, Collection<String> ids) {
+    int count = 0;
+    for (String id : ids) if (hidden(categories, id)) count++;
+    return count;
+  }
+
   List<String> ordered(boolean categories, Collection<String> available) {
     List<String> result = new ArrayList<>();
     Set<String> seen = new HashSet<>(), availableSet = new HashSet<>(available);

@@ -172,3 +172,23 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   crypto round-trip/tamper rejection, plus a DOM test for the M3U form, theme/font settings and
   backup actions. Real playlist/XMLTV providers, external-player hand-off, document-picker
   behaviour on TV boxes and dark-theme rendering still require physical-device testing.
+
+## Version 1.16.1 — show / hide categories and channels
+
+- Settings now has a prominent **Show / hide categories and channels** screen (also reachable
+  from each section's ⋮ menu, opening on that section). It replaces the buried multi-dialog
+  organizer with one screen: Live TV / Movies / Series selector, Categories / Channels (Titles)
+  toggle, search, visible/hidden/total counts, **Show all** and **Hide all** buttons, and a
+  one-tap eye toggle on every row. Hidden rows are dimmed and struck through but stay listed so
+  they can be shown again. Hide all and Reset ask for confirmation first and act on the whole
+  current list, including entries filtered out by search. Long-press a row to move it up, down
+  or to the top. Changes save immediately, per account and section, in the existing layout
+  storage, so previously hidden/ordered entries survive the update.
+- Works for Xtream, Stalker/MAC and M3U accounts (M3U categories are the playlist
+  `group-title` values; Series remains Xtream-only with an explanatory message). Hidden
+  categories continue to exclude their channels from All, search, favorites, the in-player
+  channel drawer and channel up/down. The parental PIN gate still protects the screen, and the
+  dialog follows the light/dark theme with readable contrast and remote focus retention.
+- Validation: new JVM tests cover bulk hide/show-all persistence, scoping and ordering
+  preservation; the DOM suite checks the new Settings/catalog entry labels and section payload.
+  Physical-device remote behaviour still requires device testing.
