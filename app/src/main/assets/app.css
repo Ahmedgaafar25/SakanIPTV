@@ -2246,3 +2246,123 @@ html[data-theme="dark"] .poster .open-card:focus {
 html[data-theme="dark"] .home-section:focus-within {
   box-shadow: 0 0 0 2px #f5c542;
 }
+
+/* Home recently-watched row (mixed live / movies / episodes). */
+.home-recents {
+  max-width: 80rem;
+  margin: 1.6rem auto 0;
+  padding: 0 1rem;
+}
+.home-recents-title {
+  margin: 0 0 0.6rem;
+  font-size: 1.15rem;
+  color: var(--ink);
+}
+.home-recents-row {
+  display: flex;
+  gap: 0.8rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35rem 0.15rem 0.7rem;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+}
+.recent-card {
+  flex: 0 0 11rem;
+  scroll-snap-align: start;
+  border-radius: 0.9rem;
+  background: #effbff66;
+  border: 1px solid #f5ffffbd;
+  padding: 0.45rem;
+}
+.recent-card .open-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 100%;
+  text-align: start;
+  border-radius: 0.7rem;
+}
+.recent-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 6.2rem;
+  border-radius: 0.65rem;
+  background: #dbe7f2;
+  overflow: hidden;
+}
+.recent-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.recent-live .recent-image {
+  object-fit: contain;
+  padding: 0.5rem;
+}
+.recent-badge {
+  position: absolute;
+  top: 0.35rem;
+  inset-inline-start: 0.35rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 2rem;
+  background: #143f64d9;
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 700;
+}
+.recent-card .content-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.35;
+  min-height: 2.2em;
+}
+.recent-parent,
+.recent-remaining {
+  display: block;
+  font-size: 0.68rem;
+  color: #426173;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recent-card:focus-within {
+  outline: 3px solid #315fa9;
+  outline-offset: 2px;
+}
+.recent-card .open-card:focus {
+  outline: none;
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .home-recents {
+    margin-top: 1rem;
+  }
+  .recent-card {
+    flex-basis: 9rem;
+  }
+  .recent-art {
+    height: 4.6rem;
+  }
+}
+html[data-theme="dark"] .home-recents-title {
+  color: #eef4fd;
+}
+html[data-theme="dark"] .recent-card {
+  background: #18274099;
+  border-color: #33507a;
+}
+html[data-theme="dark"] .recent-art {
+  background: #22395e;
+}
+html[data-theme="dark"] .recent-parent,
+html[data-theme="dark"] .recent-remaining {
+  color: #9db4cc;
+}
+html[data-theme="dark"] .recent-card:focus-within {
+  outline-color: #f5c542;
+}

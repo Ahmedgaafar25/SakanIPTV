@@ -398,6 +398,16 @@
     "رابط البث في القائمة غير صالح":
       "The stream URL in the playlist is invalid",
     "الملف أكبر من الحد المدعوم": "The file is larger than the supported limit",
+    "آخر المشاهدات": "Recently watched",
+    قناة: "Channel",
+    فيلم: "Movie",
+    المتبقي: "Remaining",
+    "تضخيم الصوت": "Audio boost",
+    طبيعي: "Normal",
+    "قد يشوّه تضخيم الصوت الأصوات العالية":
+      "Audio boost may distort loud audio",
+    "تضخيم الصوت غير متاح على هذا الجهاز":
+      "Audio boost is not available on this device",
   };
   const entries = Object.entries(dictionary).sort(
     (a, b) => b[0].length - a[0].length,

@@ -192,3 +192,24 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Validation: new JVM tests cover bulk hide/show-all persistence, scoping and ordering
   preservation; the DOM suite checks the new Settings/catalog entry labels and section payload.
   Physical-device remote behaviour still requires device testing.
+
+## Version 1.16.2 — home recently watched and audio boost
+
+- The home page now shows a **Recently watched** row under the section tiles, mixing live
+  channels, movies and series episodes newest-first (de-duplicated, capped at 15), with
+  artwork/logo, a kind badge, watch progress and remaining time for resumable titles. One
+  tap/OK plays through the existing history path (resume position preserved); long-press
+  keeps the existing details/options behaviour. The row is account-scoped, omitted when
+  history is empty, and hidden-category or parental-locked entries never appear because it
+  renders only the already-filtered history the native side emits. No catalogue fetch is
+  triggered from Home.
+- Player options gained **Audio boost** (100/125/150/175/200%), an MX-Player-style loudness
+  gain applied with Android `LoudnessEnhancer` on the player's audio session
+  (200% amplitude ≈ +6.02 dB / 602 mB). The choice persists, applies to live, movies,
+  episodes, catch-up and preview, and is re-applied when the audio session changes or
+  playback reconnects. Devices/TV boxes without the effect degrade gracefully with a
+  message instead of failing playback. High boost may distort already-loud audio.
+- Validation: JVM tests cover the percent→millibel conversion and clamping; DOM tests cover
+  home recents ordering/de-duplication/cap, badges/progress, the history-play payload and
+  the empty state. Physical-device loudness behaviour still requires device testing, as
+  `LoudnessEnhancer` support and strength vary by hardware.

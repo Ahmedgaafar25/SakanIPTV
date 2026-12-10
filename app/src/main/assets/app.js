@@ -528,6 +528,93 @@ function subscriptionHTML() {
     "</strong></div>"
   );
 }
+function homeRecents() {
+  const seen = new Set(),
+    items = [];
+  const sorted = [...(state.history || [])].sort(
+    (a, b) => (Number(b.watchedAt) || 0) - (Number(a.watchedAt) || 0),
+  );
+  for (const item of sorted) {
+    if (!item || !["live", "vod", "series"].includes(item.kind)) continue;
+    if (!item.uid || !item.name || item.folder) continue;
+    const key = item.kind + ":" + item.uid;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(item);
+    if (items.length >= 15) break;
+  }
+  return items;
+}
+function recentBadge(kind) {
+  return { live: "قناة", vod: "فيلم", series: "حلقة" }[kind] || "";
+}
+function recentCard(item) {
+  const kind = item.kind,
+    artwork = safeLogo(item.cover),
+    saved = watchEntry(item, kind),
+    position = Math.max(0, Number(saved.positionMs) || 0),
+    duration = Math.max(
+      0,
+      Number(saved.durationMs) || Number(item.durationSeconds) * 1000 || 0,
+    ),
+    remaining =
+      kind !== "live" && saved.resumable && duration > position
+        ? '<small class="recent-remaining">' +
+          I18n.translate("المتبقي") +
+          " " +
+          timeLabel(duration - position) +
+          "</small>"
+        : "";
+  const art =
+    '<span class="recent-art">' +
+    (artwork
+      ? '<img class="recent-image" src="' +
+        esc(artwork) +
+        '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
+      : kind === "live"
+        ? '<span class="logo-fallback" data-provider>' +
+          esc((item.name || "?").slice(0, 1)) +
+          "</span>"
+        : '<span class="poster-fallback">' +
+          icon(kind === "series" ? "series" : "film") +
+          "</span>") +
+    '<span class="recent-badge">' +
+    recentBadge(kind) +
+    "</span></span>";
+  return (
+    '<article class="text-card recent-card recent-' +
+    kind +
+    '"><button class="open-card" data-history="1" data-open="' +
+    esc(item.uid) +
+    '" data-kind="' +
+    kind +
+    '" aria-label="' +
+    esc(item.name) +
+    '">' +
+    art +
+    '<span class="content-name" data-provider>' +
+    esc(item.name) +
+    "</span>" +
+    (item.parent
+      ? '<small class="recent-parent" data-provider>' +
+        esc(item.parent) +
+        "</small>"
+      : "") +
+    "</button>" +
+    watchBar(item, kind) +
+    remaining +
+    "</article>"
+  );
+}
+function homeRecentsHTML() {
+  const items = homeRecents();
+  if (!items.length) return "";
+  return (
+    '<section class="home-recents" aria-label="آخر المشاهدات"><h2 class="home-recents-title">آخر المشاهدات</h2><div class="home-recents-row">' +
+    items.map(recentCard).join("") +
+    "</div></section>"
+  );
+}
 function homeHTML() {
   let html =
     '<section class="home-clock" aria-label="' +
@@ -569,7 +656,9 @@ function homeHTML() {
       "</small></section>";
   }
   html +=
-    '</div><div class="dashboard-shortcuts"><button data-dashboard-action="guide">' +
+    "</div>" +
+    homeRecentsHTML() +
+    '<div class="dashboard-shortcuts"><button data-dashboard-action="guide">' +
     icon("tv") +
     '<span>دليل البرامج</span></button><button data-dashboard-action="accounts">' +
     icon("user") +
@@ -1023,6 +1112,7 @@ function render() {
     channelScroll = $(".live-channel-pane")?.scrollTop || 0,
     categoryScroll = $(".live-category-pane")?.scrollTop || 0,
     catalogScroll = $(".catalog-results")?.scrollTop || 0,
+    recentsScroll = $(".home-recents-row")?.scrollLeft || 0,
     active = document.activeElement,
     inside = $("#content").contains(active),
     identity = focusIdentity(active),
@@ -1055,6 +1145,7 @@ function render() {
     $(".live-category-pane").scrollTop = categoryScroll;
   wireContent();
   if ($(".catalog-results")) $(".catalog-results").scrollTop = catalogScroll;
+  if ($(".home-recents-row")) $(".home-recents-row").scrollLeft = recentsScroll;
   I18n.apply();
   if (inside && !state.modal) {
     const target = focusTarget(identity);
@@ -1667,7 +1758,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.1 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.2 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;

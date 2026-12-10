@@ -72,6 +72,8 @@ public class MainActivity extends Activity {
   private final List<String> failures = new ArrayList<>();
   private Runnable watchdog;
   private String returnOrientation = "";
+  private android.media.audiofx.LoudnessEnhancer audioBoostEffect;
+  private int audioBoostSessionId = 0;
   private Runnable sleepTask;
   private long sleepDeadlineMs = 0;
   private char[] pendingBackupPassphrase;
@@ -331,7 +333,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.1")
+              .put("version", "1.16.2")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -432,7 +434,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.1");
+                    : "SakanIPTV/1.16.2");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -955,7 +957,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.1");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.2");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;
@@ -1893,6 +1895,8 @@ public class MainActivity extends Activity {
       labels.add(tr("Playback speed", "سرعة التشغيل"));
       actions.add(this::chooseSpeed);
     }
+    labels.add(tr("Audio boost", "تضخيم الصوت") + " · " + currentAudioBoostPercent() + "%");
+    actions.add(this::chooseAudioBoost);
     labels.add(
         sleepDeadlineMs > System.currentTimeMillis()
             ? tr("Sleep timer · on", "مؤقت النوم · يعمل")
@@ -2551,6 +2555,7 @@ public class MainActivity extends Activity {
             .build(),
         true);
     player.setPlaybackSpeed(playingKind.equals("live") && !archivePlaying ? 1f : currentSpeed());
+    applyAudioBoost(false);
     player.addListener(
         new Player.Listener() {
           @Override
@@ -2614,6 +2619,11 @@ public class MainActivity extends Activity {
                 historyChanged();
               }
             }
+          }
+
+          @Override
+          public void onAudioSessionIdChanged(int audioSessionId) {
+            if (current == playGeneration && thisAttempt == attempt) applyAudioBoost(false);
           }
 
           @Override
@@ -2960,6 +2970,83 @@ public class MainActivity extends Activity {
             })
         .setNegativeButton(tr("Close", "إغلاق"), null)
         .show();
+  }
+
+  private int currentAudioBoostPercent() {
+    return AudioBoost.nearestChoice(prefs().getInt("audioBoostPercent", 100));
+  }
+
+  private void chooseAudioBoost() {
+    int[] values = AudioBoost.CHOICES;
+    String[] labels = new String[values.length];
+    int selected = 0;
+    for (int i = 0; i < values.length; i++) {
+      labels[i] = values[i] + "%" + (values[i] == 100 ? " · " + tr("Normal", "طبيعي") : "");
+      if (values[i] == currentAudioBoostPercent()) selected = i;
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Audio boost", "تضخيم الصوت"))
+        .setMessage(
+            tr("Audio boost may distort loud audio", "قد يشوّه تضخيم الصوت الأصوات العالية"))
+        .setSingleChoiceItems(
+            labels,
+            selected,
+            (d, w) -> {
+              prefs().edit().putInt("audioBoostPercent", values[w]).apply();
+              applyAudioBoost(true);
+              d.dismiss();
+            })
+        .setNegativeButton(tr("Close", "إغلاق"), null)
+        .show();
+  }
+
+  /**
+   * Applies the persisted boost to the current player's audio session. LoudnessEnhancer support
+   * varies by device/TV box, so any failure is a graceful no-op (toast only when the user just
+   * picked a value), never a crash.
+   */
+  private void applyAudioBoost(boolean notify) {
+    int percent = currentAudioBoostPercent();
+    if (player == null || percent <= 100) {
+      releaseAudioBoost();
+      return;
+    }
+    try {
+      int sessionId = player.getAudioSessionId();
+      if (sessionId == 0) return;
+      if (audioBoostEffect == null || audioBoostSessionId != sessionId) {
+        releaseAudioBoost();
+        audioBoostEffect = new android.media.audiofx.LoudnessEnhancer(sessionId);
+        audioBoostSessionId = sessionId;
+      }
+      audioBoostEffect.setTargetGain(AudioBoost.targetGainMillibels(percent));
+      audioBoostEffect.setEnabled(true);
+    } catch (Exception | LinkageError e) {
+      releaseAudioBoost();
+      if (notify)
+        Toast.makeText(
+                this,
+                tr(
+                    "Audio boost is not available on this device",
+                    "تضخيم الصوت غير متاح على هذا الجهاز"),
+                1)
+            .show();
+    }
+  }
+
+  private void releaseAudioBoost() {
+    if (audioBoostEffect != null) {
+      try {
+        audioBoostEffect.setEnabled(false);
+      } catch (Exception ignored) {
+      }
+      try {
+        audioBoostEffect.release();
+      } catch (Exception ignored) {
+      }
+      audioBoostEffect = null;
+    }
+    audioBoostSessionId = 0;
   }
 
   private void chooseSleepTimer() {
@@ -3900,6 +3987,7 @@ public class MainActivity extends Activity {
 
   private void releaseEngine() {
     clearWatchdog();
+    releaseAudioBoost();
     if (playerView != null) playerView.setPlayer(null);
     if (player != null) {
       player.release();
