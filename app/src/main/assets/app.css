@@ -2656,3 +2656,8 @@ html[data-theme="dark"] #profileExpiry.expiry-warn {
     max-width: 5.5rem;
   }
 }
+
+#updateRepository[readonly] {
+  opacity: 0.75;
+  cursor: default;
+}

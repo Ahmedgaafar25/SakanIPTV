@@ -181,12 +181,11 @@ function boot() {
     "agent",
     "exportBackup",
     "importBackup",
-    "updateRepository",
     "checkUpdates",
     "saveSettings",
     "manageAccounts",
   ];
-  assert.deepEqual(seen, expected, "arrow-down visits all settings controls: "+JSON.stringify(seen));
+  assert(b.d.querySelector("#updateRepository").readOnly);assert.equal(b.d.querySelector("#updateRepository").tabIndex,-1);assert(seen.includes("checkUpdates"));assert.deepEqual(seen, expected, "arrow-down visits all settings controls: "+JSON.stringify(seen));
 
   // Left/Right cycle a focused select's value; Up/Down move focus off it.
   b.d.querySelector("#theme").focus();
