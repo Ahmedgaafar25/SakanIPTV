@@ -1529,6 +1529,8 @@ public class MainActivity extends Activity {
     if (client == null) return;
     item.cover = client.artworkUrl(item.cover);
     if (!item.cover.isEmpty()) artwork.add(item.cover);
+    item.parentCover = client.artworkUrl(item.parentCover);
+    if (!item.parentCover.isEmpty()) artwork.add(item.parentCover);
   }
 
   private String favoriteStorageKey(String kind) {
@@ -1702,9 +1704,25 @@ public class MainActivity extends Activity {
     }
   }
 
+  /** Series poster for an episode history entry, from the in-memory catalogue if loaded. */
+  private String seriesCoverFor(String parentId) {
+    if (parentId == null || parentId.isEmpty()) return "";
+    Provider.Item series = store.get("series:folder:" + parentId);
+    if (series != null && series.cover != null && !series.cover.trim().isEmpty())
+      return series.cover;
+    for (Map.Entry<String, List<Provider.Item>> entry : cache.entrySet()) {
+      if (!entry.getKey().startsWith("series:") || entry.getValue() == null) continue;
+      for (Provider.Item item : entry.getValue())
+        if (item.folder && parentId.equals(item.id) && item.cover != null
+            && !item.cover.trim().isEmpty()) return item.cover;
+    }
+    return "";
+  }
+
   private void historyChanged() {
     try {
       JSONArray recent = history(), out = new JSONArray();
+      boolean backfilled = false;
       for (int i = 0; i < recent.length(); i++) {
         JSONObject e = recent.optJSONObject(i);
         if (e != null
@@ -1714,12 +1732,23 @@ public class MainActivity extends Activity {
           e.put("favorite", favorite(e.optString("kind"), Provider.restored(e)));
           {
             Provider.Item item = Provider.restored(e);
+            if ("series".equals(e.optString("kind"))
+                && (item.parentCover == null || item.parentCover.trim().isEmpty())) {
+              String poster = seriesCoverFor(item.parentId);
+              if (!poster.isEmpty()) {
+                item.parentCover = poster;
+                backfilled = true;
+              }
+            }
             registerArtwork(item);
             e.put("cover", item.cover);
+            e.put("parentCover", item.parentCover);
           }
           out.put(e);
         }
       }
+      if (backfilled)
+        historyPrefs().edit().putString(accountKey(), recent.toString()).apply();
       emit("history", new JSONObject().put("items", out).put("progress", watchProgress()));
     } catch (Exception ignored) {
     }
@@ -2385,9 +2414,14 @@ public class MainActivity extends Activity {
           List<Provider.Item> episodes;
           try {
             Provider.Item series = store.get("series:folder:" + parentId);
-            if (series == null)
+            if (series == null) {
               series =
                   new Provider.Item(parentId, current.parent, current.category, "", "mp4", true);
+              series.cover =
+                  current.parentCover == null || current.parentCover.trim().isEmpty()
+                      ? current.cover
+                      : current.parentCover;
+            }
             episodes = client.episodes(series);
           } catch (Exception e) {
             episodes = Collections.emptyList();

@@ -271,6 +271,18 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.16.7 — Series poster in Recently watched
+
+- Episode cards in Recently watched now show the parent series poster.
+  Episodes carry the series cover (`parentCover`) into watch history, and
+  the card falls back episode artwork → series poster → clean placeholder.
+- Broken artwork URLs no longer leave a blank blue box: recent-card images
+  are covered by the image error handler, retry with the series poster, and
+  otherwise show an initial-letter placeholder.
+- Existing episode history entries are backfilled with the series poster
+  from the loaded catalogue (matched by series id) and the backfill is
+  persisted, so they heal once the series list has been opened.
+
 ## Version 1.16.6 — Single focus frame fix, header theme toggle, hold-to-open options
 
 - The double yellow focus frame on recently-watched cards is really fixed:

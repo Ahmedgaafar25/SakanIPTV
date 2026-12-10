@@ -133,6 +133,46 @@ assert.deepEqual(b.calls.at(-1), [
   { kind: "live", uid: "item:1" },
 ]);
 
+// Episode artwork: series poster fallback chain.
+b.event("history", {
+  items: [
+    {
+      kind: "series", uid: "item:71", name: "S1 \u00b7 Episode 3",
+      parent: "My Show", parentId: "5", cover: "",
+      parentCover: "https://example.test/show.jpg", watchedAt: 300,
+    },
+    {
+      kind: "series", uid: "item:72", name: "S1 \u00b7 Episode 4",
+      parent: "My Show", parentId: "5",
+      cover: "https://example.test/broken-episode.jpg",
+      parentCover: "https://example.test/show.jpg", watchedAt: 200,
+    },
+    {
+      kind: "series", uid: "item:73", name: "S1 \u00b7 Episode 5",
+      parent: "No Art Show", parentId: "6",
+      cover: "https://example.test/broken-only.jpg", watchedAt: 100,
+    },
+  ],
+  progress: [],
+});
+const epCards = [...b.d.querySelectorAll(".home-recents .recent-card")];
+assert.equal(epCards.length, 3);
+// No episode cover: series poster is used directly.
+assert.equal(
+  epCards[0].querySelector("img.recent-image").getAttribute("src"),
+  "https://example.test/show.jpg",
+);
+// Broken episode cover: error swaps in the series poster.
+const brokenImg = epCards[1].querySelector("img.recent-image");
+assert.equal(brokenImg.dataset.fallbackSrc, "https://example.test/show.jpg");
+brokenImg.dispatchEvent(new b.w.Event("error"));
+assert.equal(brokenImg.getAttribute("src"), "https://example.test/show.jpg");
+// No fallback available: error leaves a clean initial placeholder, no broken img.
+const orphanImg = epCards[2].querySelector("img.recent-image");
+orphanImg.dispatchEvent(new b.w.Event("error"));
+assert.equal(epCards[2].querySelector("img.recent-image"), null);
+assert.equal(epCards[2].querySelector(".poster-fallback").textContent, "N");
+
 // Clearing history (e.g. account switch emits empty) removes the row.
 b.event("history", { items: [], progress: [] });
 assert.equal(b.d.querySelector(".home-recents"), null);

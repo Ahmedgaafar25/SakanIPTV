@@ -223,11 +223,20 @@ public class ProviderTest {
 
   @Test
   public void seriesEpisodeExtension() throws Exception {
-    List<Provider.Item> eps = xc().episodes(new Provider.Item("9", "Show", "", "", "", true));
+    Provider.Item show = new Provider.Item("9", "Show", "", "", "", true);
+    show.cover = "https://example.test/show.jpg";
+    List<Provider.Item> eps = xc().episodes(show);
     assertEquals(1, eps.size());
     assertTrue(xc().stream(eps.get(0), "series").endsWith("/55.mkv"));
     assertEquals(2, eps.get(0).season);
     assertEquals(2, eps.get(0).json("series", false).getInt("season"));
+    assertEquals("https://example.test/show.jpg", eps.get(0).parentCover);
+    assertEquals(
+        "https://example.test/show.jpg",
+        eps.get(0).json("series", false).getString("parentCover"));
+    assertEquals(
+        "https://example.test/show.jpg",
+        Provider.restored(eps.get(0).json("series", false)).parentCover);
     Provider.Item legacy =
         Provider.restored(
             new JSONObject()

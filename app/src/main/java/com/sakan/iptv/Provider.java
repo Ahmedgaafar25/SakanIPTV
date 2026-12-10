@@ -10,6 +10,7 @@ public final class Provider {
   public static class Item {
     public String id, name, category, cmd, ext, cover = "", rating = "", plot = "", direct = "";
     public String parentId = "";
+    public String parentCover = "";
     public String url = "";
     public String epgId = "";
     public long durationSeconds = 0;
@@ -41,6 +42,7 @@ public final class Provider {
           .put("duration", duration)
           .put("parent", parent)
           .put("parentId", parentId)
+          .put("parentCover", parentCover)
           .put("durationSeconds", durationSeconds)
           .put("url", url)
           .put("epgId", epgId)
@@ -680,6 +682,7 @@ public final class Provider {
           episode.season = m.find() ? Integer.parseInt(m.group()) : 0;
         }
         episode.cover = series.cover;
+        episode.parentCover = series.cover;
         episode.parent = series.name;
         episode.parentId = series.id;
         JSONObject info = j.optJSONObject("info");
@@ -689,6 +692,8 @@ public final class Provider {
               mediaExtension(
                   value(j, "container_extension", value(info, "container_extension", "mp4")));
         }
+        if (episode.cover == null || episode.cover.trim().isEmpty())
+          episode.cover = episode.parentCover;
         episode.direct =
             value(j, "direct_source", info == null ? "" : value(info, "direct_source", ""));
         episode.playbackResolved = true;
@@ -717,6 +722,7 @@ public final class Provider {
     i.cover = j.optString("cover");
     i.parent = j.optString("parent");
     i.parentId = j.optString("parentId");
+    i.parentCover = j.optString("parentCover");
     i.durationSeconds = j.optLong("durationSeconds");
     i.archive = j.optBoolean("archive");
     i.archiveDays = j.optInt("archiveDays");
