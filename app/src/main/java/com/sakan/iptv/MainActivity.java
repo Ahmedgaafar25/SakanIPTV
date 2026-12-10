@@ -3392,7 +3392,8 @@ public class MainActivity extends Activity {
                   && error.errorCode < 3000
                   && ReconnectPolicy.transientHttp(errorHttp(error));
           failed(diagnose(error));
-        };
+        }
+      };
 
   /** Stops playback but keeps the engine for the next zap/attempt. */
   private void stopEngine() {
