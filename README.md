@@ -287,3 +287,9 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   long-press items. The trailing release/click is suppressed, key repeats do
   not reopen or activate a sheet row (the native sheet swallows the
   still-held key's repeats and release), and short presses are unchanged.
+- Series episode playback now shows a bottom button row with the player
+  controls: Episodes (current-season list, tap to play, Back returns),
+  Aspect Ratio (fit/fill with current mode shown), Speed (current value in
+  the label, e.g. Speed (1x), opens the 0.5x–2x picker) and Next Episode
+  (crosses into the next season, disabled when there is none). The row
+  auto-hides/shows with the existing controls and is remote/touch friendly.

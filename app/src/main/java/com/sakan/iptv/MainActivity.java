@@ -64,6 +64,10 @@ public class MainActivity extends Activity {
   private LinearLayout playerChrome;
   private boolean consumeRevealKey = false;
   private LinearLayout channelBar;
+  private LinearLayout episodeBar;
+  private Button episodeSpeedButton, episodeAspectButton, episodeNextButton;
+  private volatile List<Provider.Item> cachedEpisodes;
+  private volatile String cachedEpisodesParentId = "";
   private boolean loadingLiveChannels = false;
   private final ChannelRecall channelRecall = new ChannelRecall();
   private AppUpdates updates;
@@ -890,6 +894,8 @@ public class MainActivity extends Activity {
                 try {
                   List<Provider.Item> episodes = client.episodes(series);
                   if (generation != accountGeneration) return;
+                  cachedEpisodes = episodes;
+                  cachedEpisodesParentId = series.id;
                   registerArtwork(series);
                   emit("details", series.json("series", favorite("series", series)));
                   sendItems("episodes", request, "series", episodes, null, generation);
@@ -2047,6 +2053,7 @@ public class MainActivity extends Activity {
     playerChrome = null;
     playerHeader = null;
     channelBar = null;
+    episodeBar = null;
     playerOverlay = null;
     playerState = new TextView(this);
     programmeText = new TextView(this);
@@ -2143,6 +2150,7 @@ public class MainActivity extends Activity {
     main.removeCallbacks(hideControlsTask);
     if (previewMode) return;
     if (playerChrome != null) playerChrome.setVisibility(View.GONE);
+    if (episodeBar != null) episodeBar.setVisibility(View.GONE);
     if (playerView != null) {
       playerView.hideController();
       if (inPlayer && foreground && playerOverlay == null) playerView.requestFocus();
@@ -2152,6 +2160,7 @@ public class MainActivity extends Activity {
   private void showPlayerControls() {
     if (!inPlayer || previewMode || pipActive() || playerOverlay != null) return;
     if (playerChrome != null) playerChrome.setVisibility(View.VISIBLE);
+    if (episodeBar != null) episodeBar.setVisibility(View.VISIBLE);
     if (playerView != null) playerView.showController();
     scheduleControlsHide();
   }
@@ -2272,11 +2281,23 @@ public class MainActivity extends Activity {
     programmeText.setOnClickListener(v -> showGuide(playing, ""));
     playerChrome.addView(programmeText);
     playerStage.addView(playerChrome, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+    episodeBar = null;
+    if (playingKind.equals("series") && playing != null && !playing.folder) {
+      episodeBar = buildEpisodeBar();
+      FrameLayout.LayoutParams barParams =
+          new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+      // Sit above the ExoPlayer seek/time controller so neither row
+      // covers the other; both show/hide together with the controls.
+      barParams.bottomMargin = dp(84);
+      playerStage.addView(episodeBar, barParams);
+      refreshEpisodeNextState();
+    }
     playerView.setControllerVisibilityListener(
         (PlayerView.ControllerVisibilityListener)
             visibility -> {
               if (!inPlayer || previewMode || pipActive()) return;
               if (playerChrome != null) playerChrome.setVisibility(visibility);
+              if (episodeBar != null) episodeBar.setVisibility(visibility);
               if (visibility == View.VISIBLE) scheduleControlsHide();
               else {
                 main.removeCallbacks(hideControlsTask);
@@ -2294,6 +2315,167 @@ public class MainActivity extends Activity {
     main.postDelayed(progressTick, 10000);
     startMediaSession();
     mediaState();
+  }
+
+
+  /** Bottom button row for series episodes: Episodes | Aspect | Speed | Next. */
+  private LinearLayout buildEpisodeBar() {
+    LinearLayout bar = new LinearLayout(this);
+    bar.setOrientation(LinearLayout.HORIZONTAL);
+    bar.setGravity(Gravity.CENTER_VERTICAL);
+    bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+    android.graphics.drawable.GradientDrawable shade =
+        new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+            new int[] {0xe608101d, 0xb008101d, 0x0008101d});
+    bar.setBackground(shade);
+    Button episodes =
+        playerButton("☰  " + tr("Episodes", "الحلقات"), this::showEpisodeList);
+    episodeAspectButton = playerButton(aspectLabel(), () -> {
+      toggleVideoFit();
+      updateEpisodeBarLabels();
+    });
+    episodeSpeedButton =
+        playerButton(speedLabel(), () -> chooseSpeed(this::updateEpisodeBarLabels));
+    episodeNextButton =
+        playerButton("⏭  " + tr("Next Episode", "الحلقة التالية"), this::playNextEpisode);
+    Button[] buttons = {episodes, episodeAspectButton, episodeSpeedButton, episodeNextButton};
+    for (Button button : buttons) {
+      button.setTextSize(14);
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
+      params.setMargins(dp(4), 0, dp(4), 0);
+      bar.addView(button, params);
+    }
+    return bar;
+  }
+
+  private String aspectLabel() {
+    boolean fit = prefs().getBoolean("fitVideo", false);
+    return "⛶  "
+        + tr("Aspect Ratio", "نسبة العرض")
+        + " · "
+        + (fit ? tr("Fit", "ملاءمة") : tr("Fill", "ملء"));
+  }
+
+  private String speedLabel() {
+    return tr("Speed", "السرعة") + " (" + EpisodeNavigation.speedLabel(currentSpeed()) + ")";
+  }
+
+  private void updateEpisodeBarLabels() {
+    if (episodeAspectButton != null) episodeAspectButton.setText(aspectLabel());
+    if (episodeSpeedButton != null) episodeSpeedButton.setText(speedLabel());
+  }
+
+  private void loadEpisodes(java.util.function.Consumer<List<Provider.Item>> done) {
+    Provider.Item current = playing;
+    Provider client = api;
+    if (current == null || client == null) {
+      done.accept(Collections.emptyList());
+      return;
+    }
+    List<Provider.Item> cached = cachedEpisodes;
+    if (cached != null && current.parentId.equals(cachedEpisodesParentId) && !cached.isEmpty()) {
+      done.accept(cached);
+      return;
+    }
+    int generation = accountGeneration;
+    String parentId = current.parentId;
+    workers.submit(
+        () -> {
+          List<Provider.Item> episodes;
+          try {
+            Provider.Item series = store.get("series:folder:" + parentId);
+            if (series == null)
+              series =
+                  new Provider.Item(parentId, current.parent, current.category, "", "mp4", true);
+            episodes = client.episodes(series);
+          } catch (Exception e) {
+            episodes = Collections.emptyList();
+          }
+          if (generation != accountGeneration) return;
+          if (!episodes.isEmpty()) {
+            cachedEpisodes = episodes;
+            cachedEpisodesParentId = parentId;
+          }
+          List<Provider.Item> result = episodes;
+          main.post(() -> done.accept(result));
+        });
+  }
+
+  private void refreshEpisodeNextState() {
+    loadEpisodes(
+        episodes -> {
+          if (episodeNextButton == null || playing == null) return;
+          boolean hasNext = EpisodeNavigation.next(episodes, playing.id) != null;
+          episodeNextButton.setEnabled(hasNext);
+          episodeNextButton.setAlpha(hasNext ? 1f : 0.45f);
+        });
+  }
+
+  private void showEpisodeList() {
+    Provider.Item current = playing;
+    if (current == null) return;
+    loadEpisodes(
+        episodes -> {
+          if (!inPlayer || playing == null) return;
+          List<Provider.Item> season =
+              EpisodeNavigation.season(episodes, current.season);
+          if (season.isEmpty()) {
+            Toast.makeText(
+                    this,
+                    tr("No episodes available", "لا توجد حلقات متاحة"),
+                    Toast.LENGTH_SHORT)
+                .show();
+            return;
+          }
+          String[] labels = new String[season.size()];
+          int selected = -1;
+          for (int i = 0; i < season.size(); i++) {
+            labels[i] =
+                (season.get(i).id.equals(current.id) ? "▶ " : "") + season.get(i).name;
+            if (season.get(i).id.equals(current.id)) selected = i;
+          }
+          String title =
+              (current.parent == null || current.parent.isEmpty()
+                      ? tr("Episodes", "الحلقات")
+                      : current.parent)
+                  + (current.season > 0
+                      ? " · " + tr("Season", "الموسم") + " " + current.season
+                      : "");
+          new AlertDialog.Builder(this)
+              .setTitle(title)
+              .setSingleChoiceItems(
+                  labels,
+                  selected,
+                  (d, w) -> {
+                    d.dismiss();
+                    Provider.Item chosen = season.get(w);
+                    if (!chosen.id.equals(current.id))
+                      beginPlayback(chosen, "series", 0, true);
+                  })
+              .setNegativeButton(tr("Close", "إغلاق"), null)
+              .show();
+        });
+  }
+
+  private void playNextEpisode() {
+    Provider.Item current = playing;
+    if (current == null) return;
+    loadEpisodes(
+        episodes -> {
+          if (!inPlayer || playing == null || !playing.id.equals(current.id)) return;
+          Provider.Item next = EpisodeNavigation.next(episodes, current.id);
+          if (next == null) {
+            Toast.makeText(
+                    this,
+                    tr("No next episode", "لا توجد حلقة تالية"),
+                    Toast.LENGTH_SHORT)
+                .show();
+            refreshEpisodeNextState();
+            return;
+          }
+          beginPlayback(next, "series", 0, true);
+        });
   }
 
   private void playerMenu() {
@@ -3371,6 +3553,10 @@ public class MainActivity extends Activity {
   }
 
   private void chooseSpeed() {
+    chooseSpeed(null);
+  }
+
+  private void chooseSpeed(Runnable after) {
     float[] values = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
     String[] labels = new String[values.length];
     int selected = 2;
@@ -3387,6 +3573,7 @@ public class MainActivity extends Activity {
               prefs().edit().putString("playbackSpeed", String.valueOf(values[w])).apply();
               if (player != null) player.setPlaybackSpeed(values[w]);
               mediaState();
+              if (after != null) after.run();
               d.dismiss();
             })
         .setNegativeButton(tr("Close", "إغلاق"), null)
