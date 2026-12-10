@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.5")
+              .put("version", "1.16.6")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -441,7 +441,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.5");
+                    : "SakanIPTV/1.16.6");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -556,6 +556,15 @@ public class MainActivity extends Activity {
       return;
     }
     switch (action) {
+      case "theme":
+        // Header moon/sun toggle: persist only the theme preference (same
+        // pref the Settings select writes) and echo state so they stay in sync.
+        prefs()
+            .edit()
+            .putString("theme", data.optString("theme", "light").equals("dark") ? "dark" : "light")
+            .apply();
+        state();
+        break;
       case "parental":
         parental.settings(
             accountKey(), data.optString("kind", "live"), data.optString("category", "*"));
@@ -993,7 +1002,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.5");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.6");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;
@@ -1370,6 +1379,24 @@ public class MainActivity extends Activity {
     sheet.addView(cancel, new LinearLayout.LayoutParams(-1, dp(50)));
 
     dialog.setCanceledOnTouchOutside(true);
+    // The sheet now opens while OK is still held: swallow that key's repeats
+    // and its release so they cannot activate the focused row. A fresh press
+    // (repeatCount 0) after release works normally.
+    final boolean[] freshPress = {false};
+    dialog.setOnKeyListener(
+        (d, keyCode, event) -> {
+          if (keyCode != KeyEvent.KEYCODE_ENTER
+              && keyCode != KeyEvent.KEYCODE_DPAD_CENTER
+              && keyCode != KeyEvent.KEYCODE_NUMPAD_ENTER
+              && keyCode != KeyEvent.KEYCODE_SPACE) return false;
+          if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            freshPress[0] = true;
+            return false;
+          }
+          if (!freshPress[0]) return true;
+          if (event.getAction() == KeyEvent.ACTION_UP) freshPress[0] = false;
+          return false;
+        });
     dialog.show();
     if (dialog.getWindow() != null) {
       dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);

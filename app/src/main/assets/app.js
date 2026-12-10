@@ -26,6 +26,8 @@ const icons = {
   edit: '<path d="m4 16 12-12 4 4L8 20H4Zm10-10 4 4"/>',
   trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
   check: '<path d="m5 12 4 4L20 5"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
 };
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -121,6 +123,22 @@ const state = {
 function applyAppearance() {
   document.documentElement.dataset.theme =
     state.theme === "dark" ? "dark" : "light";
+  const themeButton = $("#themeButton");
+  if (themeButton) {
+    const dark = state.theme === "dark";
+    themeButton.innerHTML = icon(dark ? "sun" : "moon");
+    themeButton.setAttribute(
+      "aria-label",
+      dark
+        ? state.language === "ar"
+          ? "الوضع الفاتح"
+          : "Light mode"
+        : state.language === "ar"
+          ? "الوضع الداكن"
+          : "Dark mode",
+    );
+    themeButton.setAttribute("aria-pressed", dark ? "true" : "false");
+  }
   document.documentElement.style.setProperty(
     "--font-scale",
     { small: 0.9, normal: 1, large: 1.15, xlarge: 1.3 }[state.fontSize] || 1,
@@ -1907,7 +1925,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.5 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.6 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;
@@ -2318,27 +2336,28 @@ function attachLongPress(button, action) {
   let timer,
     held = false,
     origin = null,
-    keyHeld = false,
-    pendingKeyAction = false;
+    keyHeld = false;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
   };
-  const start = (keyboard) => {
+  const start = () => {
     held = false;
-    pendingKeyAction = false;
     cancel();
+    // Fire while the key/touch is still held (not on release): the sheet
+    // appears after ~600 ms of holding. The trailing release/click is
+    // suppressed via `held` below, and the native sheet swallows the
+    // still-held key's repeats/release so it cannot activate a row.
     timer = setTimeout(() => {
       timer = null;
       held = true;
-      if (keyboard) pendingKeyAction = true;
-      else action();
+      action();
     }, 600);
   };
   button.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     origin = { x: e.clientX, y: e.clientY };
-    start(false);
+    start();
   });
   button.addEventListener("pointermove", (e) => {
     if (
@@ -2354,7 +2373,6 @@ function attachLongPress(button, action) {
   button.addEventListener("blur", () => {
     cancel();
     keyHeld = false;
-    pendingKeyAction = false;
   });
   button.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -2368,7 +2386,6 @@ function attachLongPress(button, action) {
     if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
       e.preventDefault();
       cancel();
-      pendingKeyAction = false;
       held = true;
       action();
       return;
@@ -2377,7 +2394,7 @@ function attachLongPress(button, action) {
       e.preventDefault();
       if (!keyHeld) {
         keyHeld = true;
-        start(true);
+        start();
       }
     }
   });
@@ -2386,10 +2403,9 @@ function attachLongPress(button, action) {
       e.preventDefault();
       keyHeld = false;
       cancel();
-      if (pendingKeyAction) {
-        pendingKeyAction = false;
-        action();
-      } else if (!held) button.click();
+      // Long-press already fired while held; its release must not click.
+      // `held` stays set so the synthetic click below is swallowed too.
+      if (!held) button.click();
     }
   });
   button.addEventListener(
@@ -2560,6 +2576,11 @@ $("#homeSearch").onclick = () => {
 $("#accountsButton").onclick = showAccounts;
 $("#welcomeButton").onclick = showAccounts;
 $("#settingsButton").onclick = showSettings;
+$("#themeButton").onclick = () => {
+  state.theme = state.theme === "dark" ? "light" : "dark";
+  applyAppearance();
+  call("theme", { theme: state.theme });
+};
 $("#closeModal").onclick = closeModal;
 $("#modal").addEventListener("click", (e) => {
   if (e.target.id === "modal") closeModal();

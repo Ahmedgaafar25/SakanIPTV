@@ -2521,11 +2521,20 @@ html[data-theme="dark"] .season-chip:focus-visible {
 }
 .category-lock{flex-shrink:0;font-size:.85em}
 
-/* 1.16.5: one clean focus frame per card/row — no nested duplicate frames
-   (outer card outline + inner button outline) in either theme. */
+/* 1.16.6: exactly one focus frame per card/row. The 1.16.5 rules lost on
+   specificity in dark theme: html[data-theme="dark"] .open-card:focus
+   (0,3,1) and html[data-theme="dark"] .poster .open-card:focus (0,4,1)
+   outranked .recent-card .open-card:focus (0,3,0), so the inner button
+   still drew a second yellow frame inside the card outline. The dark
+   variants below outrank every earlier focus rule. */
 .recent-card:focus-within,
 .poster:focus-within {
   outline: 3px solid #315fa9;
+  outline-offset: 2px;
+}
+html[data-theme="dark"] .recent-card:focus-within,
+html[data-theme="dark"] .poster:focus-within {
+  outline: 3px solid #f5c542;
   outline-offset: 2px;
 }
 .recent-card .open-card:focus,
@@ -2533,17 +2542,31 @@ html[data-theme="dark"] .season-chip:focus-visible {
 .poster .open-card:focus,
 .poster .open-card:focus-visible,
 .channel .open-card:focus,
-.channel .open-card:focus-visible {
+.channel .open-card:focus-visible,
+html[data-theme="dark"] .recent-card .open-card:focus,
+html[data-theme="dark"] .recent-card .open-card:focus-visible,
+html[data-theme="dark"] .poster .open-card:focus,
+html[data-theme="dark"] .poster .open-card:focus-visible,
+html[data-theme="dark"] .channel .open-card:focus,
+html[data-theme="dark"] .channel .open-card:focus-visible {
   outline: none;
   box-shadow: none;
+  border-color: transparent;
 }
 .channel:focus-within {
   box-shadow: inset 0 0 0 3px #315fa9;
 }
-html[data-theme="dark"] .recent-card:focus-within,
-html[data-theme="dark"] .poster:focus-within {
-  outline-color: #f5c542;
-}
 html[data-theme="dark"] .channel:focus-within {
   box-shadow: inset 0 0 0 3px #f5c542;
+}
+/* Header icon buttons (incl. the theme toggle): one clear focus frame. */
+.header-action:focus,
+.header-action:focus-visible {
+  outline: 3px solid #315fa9;
+  outline-offset: 2px;
+}
+html[data-theme="dark"] .header-action:focus,
+html[data-theme="dark"] .header-action:focus-visible {
+  outline: 3px solid #f5c542;
+  outline-offset: 2px;
 }

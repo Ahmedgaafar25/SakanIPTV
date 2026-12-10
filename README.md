@@ -270,3 +270,20 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
 - Focus styling unified to a single clean frame per card/row: the nested
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
+
+## Version 1.16.6 — Single focus frame fix, header theme toggle, hold-to-open options
+
+- The double yellow focus frame on recently-watched cards is really fixed:
+  1.16.5's inner-button suppression lost on CSS specificity in dark theme
+  (`html[data-theme="dark"] .open-card:focus` and the poster variant outranked
+  it), so the inner button still drew a second frame inside the card outline.
+  Dark variants now outrank every earlier rule and suppress the inner
+  outline, shadow and border; exactly one frame shows in both themes.
+- A moon/sun button in the home header, beside Settings, toggles dark/light
+  mode in one press. It persists the same theme preference as the Settings
+  select (they stay in sync) and is remote-focusable with a clear frame.
+- Long-press options now appear while the key/touch is still held (~600 ms),
+  instead of waiting for release — for channels, categories and other
+  long-press items. The trailing release/click is suppressed, key repeats do
+  not reopen or activate a sheet row (the native sheet swallows the
+  still-held key's repeats and release), and short presses are unchanged.
