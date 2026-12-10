@@ -18,6 +18,8 @@ public final class Provider {
     public boolean folder, archive = false, censored = false;
     public int archiveDays = 0;
     public int season = 0;
+    public int episodeNumber = 0;
+    public String seriesNumbers = "";
     public String year = "", genre = "", cast = "", director = "", duration = "", parent = "";
 
     JSONObject json(String kind, boolean favorite) throws Exception {
@@ -46,7 +48,9 @@ public final class Provider {
           .put("durationSeconds", durationSeconds)
           .put("url", url)
           .put("epgId", epgId)
-          .put("season", season);
+          .put("season", season)
+          .put("episodeNumber", episodeNumber)
+          .put("seriesNumbers", seriesNumbers);
     }
 
     Item(String i, String n, String c, String u, String e, boolean f) {
@@ -511,6 +515,25 @@ public final class Provider {
     if (m3uMode) return loadPlaylist().categories(kind);
     LinkedHashMap<String, String> result = new LinkedHashMap<>();
     result.put("*", "كل التصنيفات");
+    if (macMode && kind.equals("series")) {
+      // Ministra portals expose a dedicated series module; older portals keep
+      // series inside VOD, so fall back to the VOD categories when the series
+      // module is missing or empty.
+      try {
+        addMacCategories(result, portal("series", "get_categories", ""));
+      } catch (Exception ignored) {
+      }
+      if (result.size() == 1) {
+        try {
+          addMacCategories(result, portal("vod", "get_categories", ""));
+        } catch (Exception e) {
+          throw new Exception(
+              "تعذر تحميل تصنيفات المسلسلات من بوابة MAC (series get_categories): "
+                  + e.getMessage());
+        }
+      }
+      return result;
+    }
     Object o =
         macMode
             ? portal(
@@ -529,6 +552,113 @@ public final class Provider {
       }
     }
     return result;
+  }
+
+  private static void addMacCategories(LinkedHashMap<String, String> result, Object o) {
+    JSONArray arr = portalRows(o);
+    if (arr == null) return;
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject j = arr.optJSONObject(i);
+      if (j == null) continue;
+      String id = value(j, "id", value(j, "category_id", ""));
+      String title = value(j, "title", value(j, "name", value(j, "category_name", "")));
+      if (!id.isEmpty() && !id.equals("*") && !title.isEmpty()) result.put(id, title);
+    }
+  }
+
+  /** Rows from a portal js payload: bare array, or {data:[...]}. Null when neither. */
+  static JSONArray portalRows(Object o) {
+    if (o instanceof JSONArray) return (JSONArray) o;
+    if (o instanceof JSONObject) return ((JSONObject) o).optJSONArray("data");
+    return null;
+  }
+
+  static String macCover(JSONObject j) {
+    for (String key :
+        new String[] {"screenshot_uri", "cover", "cover_big", "poster", "image", "logo", "icon"}) {
+      String v = value(j, key, "");
+      if (!v.isEmpty()) return v;
+    }
+    return "";
+  }
+
+  /** Episode numbers from a Stalker "series" field: [1,2,3], "1,2,3" or a count. */
+  static List<Integer> seriesNumbers(JSONObject j) {
+    LinkedHashSet<Integer> numbers = new LinkedHashSet<>();
+    Object raw = j.opt("series");
+    if (raw instanceof JSONArray) {
+      JSONArray arr = (JSONArray) raw;
+      for (int i = 0; i < arr.length(); i++) {
+        int n = arr.optInt(i, 0);
+        if (n <= 0) {
+          try {
+            n = Integer.parseInt(arr.optString(i).trim());
+          } catch (Exception ignored) {
+            n = 0;
+          }
+        }
+        if (n > 0) numbers.add(n);
+      }
+    } else if (raw instanceof String) {
+      for (String part : ((String) raw).split("[,;\\s]+")) {
+        try {
+          int n = Integer.parseInt(part.trim());
+          if (n > 0) numbers.add(n);
+        } catch (Exception ignored) {
+        }
+      }
+    } else if (raw instanceof Number) {
+      int count = ((Number) raw).intValue();
+      if (count > 1 && count <= 2000) for (int n = 1; n <= count; n++) numbers.add(n);
+    }
+    return new ArrayList<>(numbers);
+  }
+
+  static String joinNumbers(List<Integer> numbers) {
+    StringBuilder out = new StringBuilder();
+    for (int n : numbers) {
+      if (out.length() > 0) out.append(',');
+      out.append(n);
+    }
+    return out.toString();
+  }
+
+  static List<Integer> parseNumbers(String csv) {
+    List<Integer> numbers = new ArrayList<>();
+    if (csv == null) return numbers;
+    for (String part : csv.split(",")) {
+      try {
+        int n = Integer.parseInt(part.trim());
+        if (n > 0) numbers.add(n);
+      } catch (Exception ignored) {
+      }
+    }
+    return numbers;
+  }
+
+  static boolean isSeriesRow(JSONObject j) {
+    return j.optInt("is_series", 0) == 1
+        || j.optBoolean("is_series", false)
+        || !seriesNumbers(j).isEmpty();
+  }
+
+  static Item macItem(JSONObject j, String category, boolean folder) {
+    Item item =
+        new Item(
+            value(j, "id", value(j, "movie_id", "")),
+            value(j, "name", value(j, "title", value(j, "old_name", ""))),
+            value(j, "category_id", category),
+            j.optString("cmd", ""),
+            "",
+            folder);
+    item.cover = macCover(j);
+    item.plot = value(j, "description", value(j, "plot", ""));
+    item.year = value(j, "year", "");
+    item.genre = value(j, "genres_str", value(j, "genre", ""));
+    item.rating = value(j, "rating_imdb", value(j, "rating", ""));
+    item.censored = j.optInt("censored", 0) == 1;
+    item.seriesNumbers = joinNumbers(seriesNumbers(j));
+    return item;
   }
 
   public List<Item> items(String kind, String category) throws Exception {
@@ -603,47 +733,96 @@ public final class Provider {
       }
       return list;
     }
-    int page = 1, total = 1;
-    Set<String> seen = new HashSet<>();
-    do {
-      Object o =
-          portal(
-              "vod",
-              "get_ordered_list",
-              "&category="
-                  + enc(category.equals("*") ? "*" : category)
-                  + "&p="
-                  + page
-                  + "&sortby=added");
-      if (!(o instanceof JSONObject)) break;
-      JSONObject data = (JSONObject) o;
-      JSONArray arr = data.optJSONArray("data");
-      if (arr == null || arr.length() == 0) break;
-      int before = list.size();
-      for (int i = 0; i < arr.length(); i++) {
-        JSONObject j = arr.getJSONObject(i);
-        String id = j.optString("id");
-        if (seen.add(id)) {
-          Item item = new Item(id, j.optString("name"), category, j.optString("cmd"), "", false);
-          item.cover = j.optString("screenshot_uri", j.optString("cover", ""));
-          item.plot = j.optString("description", "");
-          list.add(item);
-        }
-      }
-      if (list.size() == before) break;
-      total =
-          (int)
-              Math.ceil(
-                  data.optDouble("total_items", arr.length())
-                      / Math.max(1, data.optDouble("max_page_items", arr.length())));
-      page++;
-      if (page > 500) throw new Exception("اختر تصنيف أصغر لعرض مكتبة الأفلام");
-    } while (page <= total);
+    if (kind.equals("series")) return macSeriesItems(category);
+    for (JSONObject j : macOrderedList("vod", "&category=" + enc(category))) {
+      Item item = macItem(j, category, false);
+      if (!item.id.isEmpty()) list.add(item);
+    }
     return list;
   }
 
+  /**
+   * All pages of a Stalker get_ordered_list call. {@code extra} carries the
+   * type-specific parameters; page and sort are appended here. Returns null
+   * when the portal answer is not a list payload at all (missing module),
+   * which callers use to trigger fallbacks; a valid empty list returns empty.
+   */
+  List<JSONObject> macOrderedList(String type, String extra) throws Exception {
+    List<JSONObject> rows = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    int page = 1, total = 1;
+    do {
+      Object o = portal(type, "get_ordered_list", extra + "&p=" + page + "&sortby=added");
+      JSONArray arr = portalRows(o);
+      if (arr == null) return page == 1 ? null : rows;
+      if (arr.length() == 0) break;
+      int before = rows.size();
+      for (int i = 0; i < arr.length(); i++) {
+        JSONObject j = arr.optJSONObject(i);
+        if (j == null) continue;
+        String key =
+            value(j, "id", "")
+                + "|"
+                + value(j, "season_id", "")
+                + "|"
+                + value(j, "name", value(j, "title", ""));
+        if (seen.add(key)) rows.add(j);
+      }
+      if (rows.size() == before) break;
+      if (o instanceof JSONObject) {
+        JSONObject data = (JSONObject) o;
+        total =
+            (int)
+                Math.ceil(
+                    data.optDouble("total_items", arr.length())
+                        / Math.max(1, data.optDouble("max_page_items", arr.length())));
+      } else total = page;
+      page++;
+      if (page > 500) throw new Exception("اختر تصنيف أصغر لعرض المكتبة");
+    } while (page <= total);
+    return rows;
+  }
+
+  private List<Item> macSeriesItems(String category) throws Exception {
+    List<JSONObject> rows = null;
+    Exception failure = null;
+    try {
+      rows =
+          macOrderedList(
+              "series",
+              "&category=" + enc(category) + "&movie_id=0&season_id=0&episode_id=0");
+    } catch (Exception e) {
+      failure = e;
+    }
+    List<Item> list = new ArrayList<>();
+    if (rows != null) {
+      for (JSONObject j : rows) {
+        Item item = macItem(j, category, true);
+        if (!item.id.isEmpty() && !item.name.isEmpty()) list.add(item);
+      }
+      return list;
+    }
+    // Older portals have no series module: series live inside VOD flagged
+    // is_series with a "series" episode-number array.
+    try {
+      List<JSONObject> vod = macOrderedList("vod", "&category=" + enc(category));
+      if (vod != null)
+        for (JSONObject j : vod) {
+          if (!isSeriesRow(j)) continue;
+          Item item = macItem(j, category, true);
+          if (!item.id.isEmpty() && !item.name.isEmpty()) list.add(item);
+        }
+      return list;
+    } catch (Exception e) {
+      throw new Exception(
+          "تعذر تحميل المسلسلات من بوابة MAC (series get_ordered_list): "
+              + (failure == null ? e.getMessage() : failure.getMessage()));
+    }
+  }
+
   public List<Item> episodes(Item series) throws Exception {
-    if (m3uMode || macMode) return new ArrayList<>();
+    if (m3uMode) return new ArrayList<>();
+    if (macMode) return macEpisodes(series, true);
     JSONObject o = (JSONObject) request(xc("get_series_info", "&series_id=" + enc(series.id)));
     JSONObject parentInfo = o.optJSONObject("info");
     if (parentInfo != null) fillInfo(series, parentInfo);
@@ -703,6 +882,170 @@ public final class Provider {
     return list;
   }
 
+  static boolean isSeasonRow(JSONObject j) {
+    if (j.optInt("is_season", 0) == 1 || j.optBoolean("is_season", false)) return true;
+    if (!value(j, "season_id", "").isEmpty() && value(j, "cmd", "").isEmpty()
+        && seriesNumbers(j).isEmpty()) return true;
+    String name = value(j, "name", value(j, "title", ""));
+    return name.matches("(?i)\\s*(season|الموسم)\\s*\\d+.*")
+        && value(j, "cmd", "").isEmpty()
+        && seriesNumbers(j).isEmpty();
+  }
+
+  static int seasonNumber(JSONObject j, int fallback) {
+    int n = j.optInt("season_number", j.optInt("season", 0));
+    if (n > 0) return n;
+    String name = value(j, "name", value(j, "title", ""));
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("(?i)(?:season|الموسم|S)\\s*(\\d+)").matcher(name);
+    if (m.find()) return Integer.parseInt(m.group(1));
+    return fallback;
+  }
+
+  static int episodeNumber(JSONObject j, int fallback) {
+    int n = j.optInt("episode_number", j.optInt("episode", j.optInt("num", 0)));
+    if (n > 0) return n;
+    String name = value(j, "name", value(j, "title", ""));
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("(?i)(?:episode|ep|الحلقة|E)\\s*(\\d+)").matcher(name);
+    if (m.find()) return Integer.parseInt(m.group(1));
+    return fallback;
+  }
+
+  private Item macEpisode(
+      Item series, String rowId, String title, String cmd, String cover, int season, int number) {
+    Item episode =
+        new Item(
+            series.id + ":" + season + ":" + (number > 0 ? number : rowId),
+            "S" + Math.max(1, season) + " · " + title,
+            series.category,
+            cmd == null || cmd.isEmpty() ? series.cmd : cmd,
+            "",
+            false);
+    episode.season = Math.max(1, season);
+    episode.episodeNumber = number;
+    episode.parent = series.name;
+    episode.parentId = series.id;
+    episode.parentCover = series.cover;
+    episode.cover = cover == null || cover.isEmpty() ? series.cover : cover;
+    return episode;
+  }
+
+  private void addMacEpisodeRow(List<Item> list, Item series, JSONObject j, int seasonHint) {
+    int season = seasonNumber(j, seasonHint > 0 ? seasonHint : 1);
+    List<Integer> numbers = seriesNumbers(j);
+    String title = value(j, "name", value(j, "title", ""));
+    if (numbers.size() > 1) {
+      for (int n : numbers)
+        list.add(
+            macEpisode(series, value(j, "id", ""), "حلقة " + n, j.optString("cmd", ""),
+                macCover(j), season, n));
+      return;
+    }
+    int number = numbers.size() == 1 ? numbers.get(0) : episodeNumber(j, list.size() + 1);
+    if (title.isEmpty()) title = "حلقة " + number;
+    // Strip a redundant leading season marker; the UI adds "S<n> ·" itself.
+    title = title.replaceFirst("(?i)^\\s*(season|الموسم)\\s*\\d+\\s*[-·:|]?\\s*", "");
+    Item episode =
+        macEpisode(series, value(j, "id", ""), title, j.optString("cmd", ""), macCover(j),
+            season, number);
+    episode.plot = value(j, "description", value(j, "plot", ""));
+    list.add(episode);
+  }
+
+  private List<Item> macEpisodes(Item series, boolean mayResolve) throws Exception {
+    List<Item> list = new ArrayList<>();
+    List<Integer> numbers = parseNumbers(series.seriesNumbers);
+    if (!numbers.isEmpty()) {
+      for (int n : numbers)
+        list.add(macEpisode(series, "", "حلقة " + n, series.cmd, series.cover, 1, n));
+      return list;
+    }
+    Exception failure = null;
+    try {
+      List<JSONObject> rows =
+          macOrderedList(
+              "series",
+              "&category=*&movie_id=" + enc(series.id) + "&season_id=0&episode_id=0");
+      if (rows != null && !rows.isEmpty()) {
+        boolean seasons = false;
+        for (JSONObject j : rows) if (isSeasonRow(j)) seasons = true;
+        if (!seasons) {
+          for (JSONObject j : rows) addMacEpisodeRow(list, series, j, 1);
+        } else {
+          int index = 0;
+          for (JSONObject seasonRow : rows) {
+            index++;
+            if (!isSeasonRow(seasonRow)) {
+              addMacEpisodeRow(list, series, seasonRow, 1);
+              continue;
+            }
+            int season = seasonNumber(seasonRow, index);
+            String seasonId = value(seasonRow, "season_id", value(seasonRow, "id", ""));
+            List<JSONObject> episodeRows = null;
+            try {
+              episodeRows =
+                  macOrderedList(
+                      "series",
+                      "&category=*&movie_id="
+                          + enc(series.id)
+                          + "&season_id="
+                          + enc(seasonId)
+                          + "&episode_id=0");
+            } catch (Exception e) {
+              failure = e;
+            }
+            if ((episodeRows == null || episodeRows.isEmpty())
+                && !seasonId.equals(String.valueOf(season))) {
+              try {
+                episodeRows =
+                    macOrderedList(
+                        "series",
+                        "&category=*&movie_id="
+                            + enc(series.id)
+                            + "&season_id="
+                            + season
+                            + "&episode_id=0");
+              } catch (Exception e) {
+                failure = e;
+              }
+            }
+            if (episodeRows != null)
+              for (JSONObject j : episodeRows) addMacEpisodeRow(list, series, j, season);
+          }
+        }
+      }
+    } catch (Exception e) {
+      failure = e;
+    }
+    if (!list.isEmpty()) {
+      list.sort(
+          Comparator.comparingInt((Item i) -> i.season)
+              .thenComparingInt(i -> i.episodeNumber));
+      return list;
+    }
+    if (mayResolve) {
+      // Synthetic series (history/next-episode) may lack cmd/series numbers:
+      // resolve the real catalogue entry once and retry with it.
+      try {
+        for (Item candidate : macSeriesItems("*"))
+          if (candidate.id.equals(series.id)) {
+            if (series.cover == null || series.cover.isEmpty()) series.cover = candidate.cover;
+            List<Item> resolved = macEpisodes(candidate, false);
+            if (!resolved.isEmpty()) return resolved;
+            break;
+          }
+      } catch (Exception e) {
+        if (failure == null) failure = e;
+      }
+    }
+    if (failure != null)
+      throw new Exception(
+          "تعذر تحميل حلقات المسلسل من بوابة MAC (series get_ordered_list): "
+              + failure.getMessage());
+    return list;
+  }
+
   static Item restored(JSONObject j) {
     Item i =
         new Item(
@@ -729,6 +1072,8 @@ public final class Provider {
     i.url = j.optString("url");
     i.epgId = j.optString("epgId");
     i.season = j.optInt("season", 0);
+    i.episodeNumber = j.optInt("episodeNumber", 0);
+    i.seriesNumbers = j.optString("seriesNumbers", "");
     if (i.season <= 0) {
       java.util.regex.Matcher m = java.util.regex.Pattern.compile("^S(\\d+)\\s*·").matcher(i.name);
       if (m.find()) i.season = Integer.parseInt(m.group(1));
@@ -909,16 +1254,33 @@ public final class Provider {
           + enc(item.id)
           + "."
           + enc(item.ext);
-    Object o =
-        portal(
-            kind.equals("live") ? "itv" : "vod",
-            "create_link",
-            "&cmd=" + enc(item.cmd) + "&series=0&forced_storage=0&disable_ad=0&download=0");
-    String cmd = o instanceof JSONObject ? ((JSONObject) o).optString("cmd") : "";
-    String url = extractUrl(cmd);
-    if (!url.startsWith("http://") && !url.startsWith("https://"))
-      throw new Exception("البوابة لم ترجع رابط تشغيل HTTP صالح");
-    return url;
+    if (item.cmd == null || item.cmd.isEmpty())
+      throw new Exception("البوابة لم ترجع أمر تشغيل لهذا العنصر (MAC create_link)");
+    String extra =
+        "&cmd="
+            + enc(item.cmd)
+            + "&series="
+            + Math.max(0, item.episodeNumber)
+            + "&forced_storage=0&disable_ad=0&download=0";
+    Exception failure = null;
+    // Episodes live under type=vod on classic portals and type=series on the
+    // Ministra series module; try vod first, then series.
+    String[] types = kind.equals("live") ? new String[] {"itv"} : new String[] {"vod", "series"};
+    for (String type : types) {
+      if (type.equals("series") && !kind.equals("series")) break;
+      try {
+        Object o = portal(type, "create_link", extra);
+        String cmd = o instanceof JSONObject ? ((JSONObject) o).optString("cmd") : "";
+        String url = extractUrl(cmd);
+        if (url.startsWith("http://") || url.startsWith("https://")) return url;
+        failure = new Exception("البوابة لم ترجع رابط تشغيل HTTP صالح");
+      } catch (Exception e) {
+        failure = e;
+      }
+    }
+    throw new Exception(
+        "تعذر إنشاء رابط تشغيل من بوابة MAC (create_link): "
+            + (failure == null ? "" : failure.getMessage()));
   }
 
   public static String extractUrl(String cmd) throws Exception {

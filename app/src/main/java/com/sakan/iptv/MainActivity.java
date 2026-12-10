@@ -93,10 +93,17 @@ public class MainActivity extends Activity {
     return value.equals("mobile") || value.equals("tv") ? value : "";
   }
 
+  private int modeOrientation() {
+    // TV stays landscape; mobile rotates freely between portrait and landscape.
+    return deviceMode().equals("tv")
+        ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        : ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+  }
+
   private void applyDeviceMode() {
     if (!deviceMode().isEmpty()) {
-      if (inPlayer) previousOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
-      else setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+      if (inPlayer) previousOrientation = modeOrientation();
+      else setRequestedOrientation(modeOrientation());
     }
   }
 
@@ -421,7 +428,11 @@ public class MainActivity extends Activity {
     emit(event + "End", json("request", request).put("kind", kind));
     main.post(
         () -> {
-          if (generation == accountGeneration) favoriteItemsChanged(kind);
+          if (generation != accountGeneration) return;
+          favoriteItemsChanged(kind);
+          // The series catalogue just landed: heal episode recents posters now
+          // instead of waiting for some unrelated history change.
+          if (kind.equals("series")) historyChanged();
         });
   }
 
@@ -476,6 +487,7 @@ public class MainActivity extends Activity {
                             .put("refreshTimes", refreshTimes(p.optString("key"))));
                     historyChanged();
                     favoriteChannelsChanged();
+                    maybeBackfillSeriesPosters(generation);
                     refreshSubscription();
                     if (prefs().getBoolean("openLastChannel", false)) {
                       try {
@@ -835,8 +847,8 @@ public class MainActivity extends Activity {
           }
           if (!Arrays.asList("live", "vod", "series").contains(kind))
             throw new Exception(l("مكتبة غير صحيحة"));
-          if (kind.equals("series") && (client.macMode || client.m3uMode)) {
-            error(l("المسلسلات متاحة حاليًا لحسابات Xtream"), request);
+          if (kind.equals("series") && client.m3uMode) {
+            error(l("المسلسلات غير متاحة لقوائم M3U حاليًا"), request);
             break;
           }
           int generation = accountGeneration;
@@ -1706,17 +1718,77 @@ public class MainActivity extends Activity {
 
   /** Series poster for an episode history entry, from the in-memory catalogue if loaded. */
   private String seriesCoverFor(String parentId) {
-    if (parentId == null || parentId.isEmpty()) return "";
-    Provider.Item series = store.get("series:folder:" + parentId);
-    if (series != null && series.cover != null && !series.cover.trim().isEmpty())
-      return series.cover;
+    return seriesCoverFor(parentId, "");
+  }
+
+  private String seriesCoverFor(String parentId, String parentName) {
+    if (parentId != null && !parentId.isEmpty()) {
+      Provider.Item series = store.get("series:folder:" + parentId);
+      if (series != null && series.cover != null && !series.cover.trim().isEmpty())
+        return series.cover;
+    }
+    String byName = "";
     for (Map.Entry<String, List<Provider.Item>> entry : cache.entrySet()) {
       if (!entry.getKey().startsWith("series:") || entry.getValue() == null) continue;
-      for (Provider.Item item : entry.getValue())
-        if (item.folder && parentId.equals(item.id) && item.cover != null
-            && !item.cover.trim().isEmpty()) return item.cover;
+      for (Provider.Item item : entry.getValue()) {
+        if (!item.folder || item.cover == null || item.cover.trim().isEmpty()) continue;
+        if (parentId != null && parentId.equals(item.id)) return item.cover;
+        // Older history entries may lack parentId; the series name still matches.
+        if (parentName != null && !parentName.isEmpty() && parentName.equals(item.name))
+          byName = item.cover;
+      }
+    }
+    if (!byName.isEmpty()) return byName;
+    for (Map.Entry<String, Provider.Item> entry : store.entrySet()) {
+      Provider.Item item = entry.getValue();
+      if (entry.getKey().startsWith("series:folder:")
+          && item.cover != null
+          && !item.cover.trim().isEmpty()
+          && parentName != null
+          && parentName.equals(item.name)) return item.cover;
     }
     return "";
+  }
+
+  /**
+   * If episode recents lack a series poster, load the series catalogue once in
+   * the background after connecting so the poster heals without the user having
+   * to open the Series section first. Silent on failure; history is per-account,
+   * so entries from another account are never touched here.
+   */
+  private void maybeBackfillSeriesPosters(int generation) {
+    Provider client = api;
+    if (client == null || client.m3uMode) return;
+    boolean needed = false;
+    JSONArray recent = history();
+    for (int i = 0; i < recent.length(); i++) {
+      JSONObject e = recent.optJSONObject(i);
+      if (e != null
+          && "series".equals(e.optString("kind"))
+          && e.optString("parentCover").trim().isEmpty()
+          && (!e.optString("parentId").isEmpty() || !e.optString("parent").isEmpty())) {
+        needed = true;
+        break;
+      }
+    }
+    if (!needed || cache.containsKey("series:*")) return;
+    workers.submit(
+        () -> {
+          try {
+            List<Provider.Item> list = client.items("series", "*");
+            if (generation != accountGeneration) return;
+            cache.put("series:*", list);
+            for (Provider.Item item : list) {
+              registerArtwork(item);
+              store.put(key("series", item), item);
+            }
+            main.post(
+                () -> {
+                  if (generation == accountGeneration) historyChanged();
+                });
+          } catch (Exception ignored) {
+          }
+        });
   }
 
   private void historyChanged() {
@@ -1734,7 +1806,7 @@ public class MainActivity extends Activity {
             Provider.Item item = Provider.restored(e);
             if ("series".equals(e.optString("kind"))
                 && (item.parentCover == null || item.parentCover.trim().isEmpty())) {
-              String poster = seriesCoverFor(item.parentId);
+              String poster = seriesCoverFor(item.parentId, item.parent);
               if (!poster.isEmpty()) {
                 item.parentCover = poster;
                 backfilled = true;
@@ -1821,13 +1893,29 @@ public class MainActivity extends Activity {
           try {
             Provider.Item item = Provider.restored(savedEntry);
             if (client.macMode) {
+              Provider.Item saved = item;
               item = null;
-              for (Provider.Item candidate :
-                  client.items(kind, savedEntry.optString("category", "*")))
-                if (candidate.id.equals(savedEntry.optString("id"))) {
-                  item = candidate;
-                  break;
-                }
+              if (kind.equals("series") && !saved.parentId.isEmpty()) {
+                Provider.Item series =
+                    new Provider.Item(
+                        saved.parentId, saved.parent, saved.category, "", "mp4", true);
+                series.cover = saved.parentCover;
+                for (Provider.Item candidate : client.episodes(series))
+                  if (candidate.id.equals(saved.id)
+                      || candidate.season == saved.season
+                          && candidate.episodeNumber == saved.episodeNumber
+                          && saved.episodeNumber > 0) {
+                    item = candidate;
+                    break;
+                  }
+              }
+              if (item == null)
+                for (Provider.Item candidate :
+                    client.items(kind, savedEntry.optString("category", "*")))
+                  if (candidate.id.equals(savedEntry.optString("id"))) {
+                    item = candidate;
+                    break;
+                  }
               if (item == null)
                 throw new Exception(
                     tr(
@@ -2123,7 +2211,8 @@ public class MainActivity extends Activity {
   private void expandPreview() {
     if (!inPlayer || !previewMode) return;
     previewMode = false;
-    if (!television()) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    if (!television() && deviceMode().equals("tv"))
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     showFullPlayer(true);
     previewEvent();
     if (player != null) {
@@ -2225,7 +2314,8 @@ public class MainActivity extends Activity {
     boolean first = !inPlayer;
     if (first) {
       previousOrientation = getRequestedOrientation();
-      if (!television()) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+      if (!television() && deviceMode().equals("tv"))
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
     if (keepEngine) {
       if (playerView != null) playerView.setPlayer(null);
@@ -4147,7 +4237,7 @@ public class MainActivity extends Activity {
     }
     String kind =
         Arrays.asList("live", "vod", "series").contains(requestedKind) ? requestedKind : "live";
-    if (kind.equals("series") && (api.macMode || api.m3uMode)) kind = "live";
+    if (kind.equals("series") && api.m3uMode) kind = "live";
     new ShowHideEditor(kind, true).show();
   }
 
@@ -4413,8 +4503,8 @@ public class MainActivity extends Activity {
 
     private void switchTo(String targetKind, boolean targetCategories) {
       if (generation != accountGeneration) return;
-      if (targetKind.equals("series") && api != null && (api.macMode || api.m3uMode)) {
-        Toast.makeText(MainActivity.this, l("المسلسلات متاحة حاليًا لحسابات Xtream"), 1).show();
+      if (targetKind.equals("series") && api != null && api.m3uMode) {
+        Toast.makeText(MainActivity.this, l("المسلسلات غير متاحة لقوائم M3U حاليًا"), 1).show();
         return;
       }
       if (targetKind.equals(kind) && targetCategories == categories && !names.isEmpty()) return;

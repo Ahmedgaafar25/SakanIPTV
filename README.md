@@ -271,6 +271,25 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.16.8 — MAC/Stalker series, poster healing, mobile portrait
+
+- Series now work on MAC (Stalker/Ministra) accounts, not only Xtream:
+  series categories and lists via the portal series module
+  (`type=series get_categories` / `get_ordered_list` with
+  movie_id/season_id/episode_id), seasons and episodes mapped into the
+  existing season picker, next-episode, history and recents, and playback
+  via `create_link` with the episode number. Older portals without a series
+  module fall back to VOD entries flagged `is_series` with a `series`
+  episode-number array. M3U series remain unsupported.
+- Episode recents posters heal reliably: the series catalogue arriving now
+  triggers the poster backfill immediately, and after connecting the app
+  loads the series catalogue once in the background when episode recents
+  lack a poster — no need to open Series manually first. Older entries
+  without a series id match by series name.
+- Mobile mode rotates freely between portrait and landscape (TV mode stays
+  landscape); portrait layouts are usable and rotation during playback does
+  not restart the stream.
+
 ## Version 1.16.7 — Series poster in Recently watched
 
 - Episode cards in Recently watched now show the parent series poster.
