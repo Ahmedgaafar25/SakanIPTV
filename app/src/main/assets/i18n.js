@@ -294,6 +294,7 @@
     "ابحث في الأفلام...": "Search movies...",
     "ابحث في المسلسلات...": "Search series...",
     "ابحث في الحلقات...": "Search episodes...",
+    "ابحث في حلقات هذا الموسم...": "Search this season's episodes...",
     "الحساب المتصل": "Logged in as",
     "اختر قناة لعرض دليل البرامج من خياراتها.":
       "Choose a channel and open its options for the programme guide.",

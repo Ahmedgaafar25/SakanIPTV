@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.16.2")
+              .put("version", "1.16.3")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -434,7 +434,7 @@ public class MainActivity extends Activity {
                 "agent",
                 prefs().getString("agent", "vlc").equals("vlc")
                     ? "VLC/3.0.21 LibVLC/3.0.21"
-                    : "SakanIPTV/1.16.2");
+                    : "SakanIPTV/1.16.3");
             Provider client = new Provider(copy);
             client.login();
             main.post(
@@ -957,7 +957,7 @@ public class MainActivity extends Activity {
           applyNativeLocale();
           if (api != null)
             api.profile.put(
-                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.2");
+                "agent", agent.equals("vlc") ? "VLC/3.0.21 LibVLC/3.0.21" : "SakanIPTV/1.16.3");
           state();
           emit("toast", json("message", l("تم حفظ إعدادات التشغيل")));
           break;

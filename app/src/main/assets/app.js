@@ -108,6 +108,9 @@ const state = {
   errors: {},
   episodes: null,
   episodeTitle: "",
+  episodeSeason: null,
+  episodeParentId: "",
+  pendingAt: {},
   limit: 72,
   modal: null,
   formMode: "XTREAM",
@@ -169,10 +172,17 @@ function requestLibrary(kind, cat = "*", refresh = false) {
       }
   }
   const k = kind + ":" + cat;
-  if (state.pending[k] && !refresh) return;
+  if (state.pending[k] && !refresh) {
+    // A request that never completed (dropped event / hung provider) must not
+    // block the section forever: re-issue it once it is clearly stale.
+    if (Date.now() - (state.pendingAt[k] || 0) < 30000) return;
+    delete state.requests[state.pending[k]];
+    delete state.pending[k];
+  }
   const request =
     k + ":" + Date.now() + ":" + Math.random().toString(36).slice(2);
   state.pending[k] = request;
+  state.pendingAt[k] = Date.now();
   state.requests[request] = { kind, category: cat, items: [], refresh };
   delete state.errors[k];
   call("catalog", { kind, category: cat, request, refresh });
@@ -205,6 +215,8 @@ function openPage(page, refresh = false) {
   state.liveFilter = "all";
   state.query = state.queries[page] || "";
   state.episodes = null;
+  state.episodeSeason = null;
+  state.episodeParentId = "";
   state.limit = 72;
   $("#main").scrollTop = 0;
   if (["live", "vod", "series"].includes(page) && !library(page))
@@ -428,6 +440,17 @@ function watchBar(item, kind) {
     "</small></div>"
   );
 }
+function episodeSeasonOf(item) {
+  const n = Number(item && item.season);
+  if (Number.isFinite(n) && n > 0) return n;
+  const m = /^S(\d+)\s*·\s*/.exec((item && item.name) || "");
+  return m ? Number(m[1]) : 0;
+}
+function displayName(item, kind) {
+  if (kind === "series" && !item.folder && episodeSeasonOf(item))
+    return item.name.replace(/^S\d+\s*·\s*/, "");
+  return item.name;
+}
 function card(item, kind) {
   const artwork = safeLogo(item.cover),
     attrs =
@@ -438,7 +461,7 @@ function card(item, kind) {
       '" data-kind="' +
       kind +
       '" aria-label="' +
-      esc(item.name) +
+      esc(displayName(item, kind)) +
       '"';
   let art =
     kind === "live"
@@ -487,12 +510,12 @@ function card(item, kind) {
     art +
     (kind === "live"
       ? '<span class="channel-description"><span class="content-name" data-provider>' +
-        esc(item.name) +
+        esc(displayName(item, kind)) +
         "</span><small>" +
         I18n.translate("دليل البرامج") +
         "</small></span>"
       : '<span class="content-name" data-provider>' +
-        esc(item.name) +
+        esc(displayName(item, kind)) +
         "</span>") +
     "</button>" +
     watchBar(item, kind) +
@@ -705,7 +728,10 @@ function sectionSearchHTML() {
       live: "ابحث في جميع القنوات...",
       vod: "ابحث في الأفلام...",
       series: "ابحث في المسلسلات...",
-      episodes: "ابحث في الحلقات...",
+      episodes:
+        state.episodeSeasonsCount > 1
+          ? "ابحث في حلقات هذا الموسم..."
+          : "ابحث في الحلقات...",
     },
     label = labels[state.page] || "ابحث بالاسم...";
   return (
@@ -756,9 +782,38 @@ function catalogHTML() {
     (recent || fav)
   )
     items = items.filter((i) => i.category === state.category);
+  // Season picker: group episodes by their season number when available.
+  let seasons = [];
+  if (episodes) {
+    seasons = [...new Set(items.map(episodeSeasonOf).filter((n) => n > 0))].sort(
+      (a, b) => a - b,
+    );
+    if (seasons.length > 1) {
+      if (!seasons.includes(state.episodeSeason)) {
+        const last = [...state.history]
+          .sort((a, b) => (Number(b.watchedAt) || 0) - (Number(a.watchedAt) || 0))
+          .find(
+            (i) =>
+              i.kind === "series" &&
+              ((state.episodeParentId && i.parentId === state.episodeParentId) ||
+                i.parent === state.episodeTitle) &&
+              seasons.includes(episodeSeasonOf(i)),
+          );
+        state.episodeSeason = last ? episodeSeasonOf(last) : seasons[0];
+      }
+      items = items.filter((i) => episodeSeasonOf(i) === state.episodeSeason);
+    } else {
+      state.episodeSeason = seasons[0] || null;
+    }
+  }
+  state.episodeSeasonsCount = seasons.length;
   const query = state.query.trim().toLocaleLowerCase();
   if (query)
-    items = items.filter((i) => i.name.toLocaleLowerCase().includes(query));
+    items = items.filter(
+      (i) =>
+        i.name.toLocaleLowerCase().includes(query) ||
+        displayName(i, "series").toLocaleLowerCase().includes(query),
+    );
   let html =
     '<div class="catalog-head">' +
     (episodes
@@ -815,6 +870,27 @@ function catalogHTML() {
         .join("") +
       "</div>";
   html += sectionSearchHTML();
+  if (episodes && seasons.length > 1)
+    html +=
+      '<div class="season-picker" role="group" aria-label="' +
+      (state.language === "ar" ? "اختر الموسم" : "Choose a season") +
+      '">' +
+      seasons
+        .map(
+          (n) =>
+            '<button class="chip season-chip ' +
+            (n === state.episodeSeason ? "active" : "") +
+            '" data-season="' +
+            n +
+            '" aria-pressed="' +
+            (n === state.episodeSeason) +
+            '">' +
+            (state.language === "ar" ? "الموسم " : "Season ") +
+            n +
+            "</button>",
+        )
+        .join("") +
+      "</div>";
   if (!episodes) {
     const categories = state.categories[page] || [
         { id: "*", name: "كل التصنيفات" },
@@ -965,6 +1041,7 @@ function focusIdentity(node) {
     "data-section",
     "data-refresh-kind",
     "data-page",
+    "data-season",
   ])
     if (node.hasAttribute(attr))
       return {
@@ -1230,6 +1307,14 @@ function wireContent() {
         openPage(b.dataset.section);
       }),
   );
+  document.querySelectorAll("[data-season]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        state.episodeSeason = Number(b.dataset.season);
+        state.limit = 72;
+        render();
+      }),
+  );
   $("#organizeCatalog") && ($("#organizeCatalog").onclick = showCatalogMenu);
   document
     .querySelectorAll("[data-guide]")
@@ -1377,6 +1462,9 @@ function openItem(item, kind) {
   if (item.folder) {
     state.page = "episodes";
     state.episodes = [];
+    state.episodeSeason = null;
+    state.episodeParentId = item.id || "";
+    state.playbackFocus = { page: "series", kind: "series", uid: item.uid };
     state.episodeTitle = item.name;
     state.query = state.queries.episodes || "";
     const request = "episodes:" + Date.now();
@@ -1489,8 +1577,7 @@ function showModal(type, html) {
     if (state.modal !== type) return;
     const target =
       focusTarget(modalFocus) ||
-      $("#modalBody input") ||
-      $("#modalBody button") ||
+      $("#modalBody button, #modalBody input, #modalBody select") ||
       $("#closeModal");
     target && target.focus();
   }, 70);
@@ -1758,7 +1845,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.2 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.16.3 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;
@@ -1937,7 +2024,23 @@ window.NativeEvents = function (raw) {
     }
   } else if (type === "catalogChunk" || type === "episodesChunk") {
     const r = state.requests[d.request];
-    if (r) r.items.push(...(d.items || []));
+    if (r) {
+      r.items.push(...(d.items || []));
+      // Render progressively: a large first catalogue (series especially)
+      // used to show only a spinner until every chunk arrived, which looked
+      // like the section had not opened at all.
+      if (!r.episodes && state.page === r.kind) {
+        const k = r.kind + ":" + r.category;
+        if (state.pending[k] === d.request) {
+          state.libraries[k] = [...r.items];
+          if (r.categories) state.categories[r.kind] = r.categories;
+          if (!r.renderedAt || r.items.length - r.renderedAt >= 500) {
+            r.renderedAt = r.items.length;
+            render();
+          }
+        }
+      }
+    }
   } else if (type === "catalogEnd" || type === "episodesEnd") {
     const r = state.requests[d.request];
     if (!r) return;
@@ -1948,6 +2051,7 @@ window.NativeEvents = function (raw) {
       const k = r.kind + ":" + r.category;
       if (state.pending[k] === d.request) {
         delete state.pending[k];
+        delete state.pendingAt[k];
         state.libraries[k] = r.items;
         state.categories[r.kind] = r.categories || [];
         if (r.refresh) {
@@ -1959,6 +2063,19 @@ window.NativeEvents = function (raw) {
     }
     delete state.requests[d.request];
     render();
+    // First open: focus was auto-parked on a header icon while loading.
+    // Hand it to the content so OK/arrows act on the section itself.
+    const active = document.activeElement;
+    if (
+      !state.modal &&
+      (state.page === r.kind || (r.episodes && state.page === "episodes")) &&
+      (!active ||
+        active === document.body ||
+        ["organizeCatalog", "refreshLibrary", "backSeries"].includes(active.id))
+    )
+      document.querySelector("#content [data-open]")?.focus({
+        preventScroll: true,
+      });
   } else if (type === "subscription") {
     if (state.connected && d.key === state.connected.key) {
       state.expiry = d.expiry || { status: "unknown", at: 0 };
@@ -2235,8 +2352,11 @@ function focusables() {
     (e) =>
       !e.disabled &&
       e.tabIndex >= 0 &&
-      e.getClientRects().length &&
-      getComputedStyle(e).visibility !== "hidden",
+      // Inside a modal, controls below the fold are still reachable by
+      // scrolling; requiring layout rects dropped them from navigation.
+      (state.modal || e.getClientRects().length) &&
+      getComputedStyle(e).visibility !== "hidden" &&
+      getComputedStyle(e).display !== "none",
   );
 }
 document.addEventListener("keydown", (e) => {
@@ -2247,12 +2367,36 @@ document.addEventListener("keydown", (e) => {
   }
   if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key))
     return;
-  const active = document.activeElement;
+  const active = document.activeElement,
+    vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+  // A focused <select> used to swallow every arrow (native value change),
+  // trapping remote focus so controls below it (language/theme/font in
+  // Settings) could never be reached. Left/Right now cycle the value and
+  // Up/Down move focus on, like every other control.
+  if (active && active.tagName === "SELECT" && !vertical) {
+    e.preventDefault();
+    const step =
+      (e.key === "ArrowRight") ===
+      (document.documentElement.dir !== "rtl")
+        ? 1
+        : -1;
+    const next = Math.min(
+      active.options.length - 1,
+      Math.max(0, active.selectedIndex + step),
+    );
+    if (next !== active.selectedIndex) {
+      active.selectedIndex = next;
+      active.dispatchEvent(new Event("change", { bubbles: true }));
+      active.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return;
+  }
+  // Text inputs keep Left/Right for the caret; checkboxes navigate normally.
   if (
     active &&
-    (active.tagName === "SELECT" ||
-      (active.tagName === "INPUT" &&
-        (e.key === "ArrowLeft" || e.key === "ArrowRight")))
+    active.tagName === "INPUT" &&
+    !["checkbox", "radio"].includes(active.type) &&
+    !vertical
   )
     return;
   const candidates = focusables();
@@ -2260,6 +2404,23 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!candidates.includes(active)) {
     candidates[0].focus();
+    return;
+  }
+  const focusTargetEl = (el) => {
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({
+      block: vertical ? "center" : "nearest",
+      inline: "nearest",
+      behavior: "smooth",
+    });
+  };
+  // Inside a modal, Up/Down follow DOM order: every control (selects and
+  // checkboxes included) is reachable in a predictable sequence and the
+  // modal scrolls with focus.
+  if (state.modal && vertical) {
+    const at = candidates.indexOf(active),
+      next = candidates[at + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) focusTargetEl(next);
     return;
   }
   const a = active.getBoundingClientRect(),
@@ -2272,7 +2433,7 @@ document.addEventListener("keydown", (e) => {
     const b = target.getBoundingClientRect(),
       dx = b.x + b.width / 2 - ax,
       dy = b.y + b.height / 2 - ay,
-      horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      horizontal = !vertical;
     const main = horizontal ? dx : dy,
       cross = horizontal ? dy : dx;
     if (e.key === "ArrowLeft" || e.key === "ArrowUp" ? main >= -4 : main <= 4)
@@ -2286,15 +2447,11 @@ document.addEventListener("keydown", (e) => {
       score = value;
     }
   }
-  if (best) {
-    best.focus({ preventScroll: true });
-    best.scrollIntoView({
-      block:
-        e.key === "ArrowUp" || e.key === "ArrowDown" ? "center" : "nearest",
-      inline: "nearest",
-      behavior: "smooth",
-    });
+  if (!best && vertical) {
+    const at = candidates.indexOf(active);
+    best = candidates[at + (e.key === "ArrowDown" ? 1 : -1)] || null;
   }
+  if (best) focusTargetEl(best);
 });
 document
   .querySelectorAll(".nav[data-page]")

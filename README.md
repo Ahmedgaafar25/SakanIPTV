@@ -213,3 +213,10 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   home recents ordering/de-duplication/cap, badges/progress, the history-play payload and
   the empty state. Physical-device loudness behaviour still requires device testing, as
   `LoudnessEnhancer` support and strength vary by hardware.
+
+## Version 1.16.3 — TV fixes: refresh strip, settings remote navigation, series seasons
+
+- Home: the per-section refresh control is now a separate pill button below its tile with a clear gap, readable in light and dark themes, with a strong focus outline/glow on TV. Refresh status text sits in flow above Recently watched instead of overlapping it.
+- Settings remote navigation fixed: a focused dropdown no longer swallows every arrow key. Up/Down move through all settings controls in order (language, theme and font size included, modal scrolls with focus), Left/Right cycle the focused dropdown's value, and focus rings are visible in both themes.
+- Series opens reliably on the first activation: large catalogues render progressively from the first chunk instead of waiting for the full list, focus moves to the content when loading completes, and a stale catalogue request is re-issued instead of blocking the section.
+- Season picker: multi-season series show Season 1/2/… chips above the episode list (defaulting to the last-watched season), filtering episodes per season; single-season series show no picker. Episode season numbers are serialized with history/favorites, with legacy `S<n> ·` titles still understood.

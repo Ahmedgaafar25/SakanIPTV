@@ -16,6 +16,7 @@ public final class Provider {
     boolean playbackResolved = false;
     public boolean folder, archive = false, censored = false;
     public int archiveDays = 0;
+    public int season = 0;
     public String year = "", genre = "", cast = "", director = "", duration = "", parent = "";
 
     JSONObject json(String kind, boolean favorite) throws Exception {
@@ -42,7 +43,8 @@ public final class Provider {
           .put("parentId", parentId)
           .put("durationSeconds", durationSeconds)
           .put("url", url)
-          .put("epgId", epgId);
+          .put("epgId", epgId)
+          .put("season", season);
     }
 
     Item(String i, String n, String c, String u, String e, boolean f) {
@@ -671,6 +673,12 @@ public final class Provider {
                 "",
                 j.optString("container_extension", "mp4"),
                 false);
+        try {
+          episode.season = Integer.parseInt(s.trim());
+        } catch (Exception ignored) {
+          java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+").matcher(s);
+          episode.season = m.find() ? Integer.parseInt(m.group()) : 0;
+        }
         episode.cover = series.cover;
         episode.parent = series.name;
         episode.parentId = series.id;
@@ -714,6 +722,11 @@ public final class Provider {
     i.archiveDays = j.optInt("archiveDays");
     i.url = j.optString("url");
     i.epgId = j.optString("epgId");
+    i.season = j.optInt("season", 0);
+    if (i.season <= 0) {
+      java.util.regex.Matcher m = java.util.regex.Pattern.compile("^S(\\d+)\\s*·").matcher(i.name);
+      if (m.find()) i.season = Integer.parseInt(m.group(1));
+    }
     if (!i.url.isEmpty()) i.direct = i.url;
     return i;
   }

@@ -226,6 +226,15 @@ public class ProviderTest {
     List<Provider.Item> eps = xc().episodes(new Provider.Item("9", "Show", "", "", "", true));
     assertEquals(1, eps.size());
     assertTrue(xc().stream(eps.get(0), "series").endsWith("/55.mkv"));
+    assertEquals(2, eps.get(0).season);
+    assertEquals(2, eps.get(0).json("series", false).getInt("season"));
+    Provider.Item legacy =
+        Provider.restored(
+            new JSONObject()
+                .put("id", "55")
+                .put("name", "S3 \u00b7 Episode")
+                .put("uid", "item:55"));
+    assertEquals(3, legacy.season);
   }
 
   @Test
