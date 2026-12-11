@@ -118,6 +118,66 @@ public class SubscriptionExpiryTest {
   }
 
   @Test
+  public void expireBillingDateTimeFromRealPortalDiagnostics() throws Exception {
+    // 1.18.1 diagnostics: expire_billing_date len=19
+    // ####-##-## ##:##:## parsed=unparsed, tariff_expired_date null,
+    // another app shows 2027-01-27.
+    long expected = 1801008000000L; // 2027-01-27 UTC
+    JSONObject profile =
+        new JSONObject()
+            .put("expire_billing_date", "2027-01-27 00:00:00")
+            .put("tariff_expired_date", JSONObject.NULL);
+    assertEquals(expected, SubscriptionExpiry.parse(profile, false, utc).at);
+    String joined = String.join("\n", SubscriptionExpiry.expiryFieldShapes(profile, utc));
+    assertTrue(
+        joined.contains(
+            "expire_billing_date: string len=19 shape=####-##-## ##:##:##"
+                + " parsed=2027-01-27"));
+    // T separator and missing seconds.
+    for (String text :
+        Arrays.asList("2027-01-27T00:00:00", "2027-01-27 00:00", "2027-01-27T00:00"))
+      assertEquals(
+          expected,
+          SubscriptionExpiry.parse(
+                  new JSONObject().put("expire_billing_date", text), false, utc)
+              .at);
+    // Component variants strict parsing rejects but portals emit:
+    // swapped month/day, Arabic-Indic digits, NBSP separator.
+    for (String text :
+        Arrays.asList(
+            "2027-27-01 00:00:00",
+            "٢٠٢٧-٠١-٢٧ ٠٠:٠٠:٠٠",
+            "2027-01-27\u00A000:00:00"))
+      assertEquals(
+          text,
+          expected,
+          SubscriptionExpiry.parse(
+                  new JSONObject().put("expire_billing_date", text), false, utc)
+              .at);
+    // End-of-day 24:00 rolls to the next midnight.
+    assertEquals(
+        expected + 86400000L,
+        SubscriptionExpiry.parse(
+                new JSONObject().put("expire_billing_date", "2027-01-27 24:00:00"),
+                false,
+                utc)
+            .at);
+    // Nonsense stays unknown.
+    for (String text :
+        Arrays.asList(
+            "2027-13-40 00:00:00",
+            "2027-02-30 00:00:00",
+            "0000-00-00 00:00:00",
+            "2027-01-27 25:00:00"))
+      assertEquals(
+          text,
+          "unknown",
+          SubscriptionExpiry.parse(
+                  new JSONObject().put("expire_billing_date", text), false, utc)
+              .status);
+  }
+
+  @Test
   public void expiryFieldShapesShowPatternAndParseResultOnly() throws Exception {
     JSONObject profile =
         new JSONObject()
