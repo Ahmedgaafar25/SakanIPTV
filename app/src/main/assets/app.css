@@ -897,7 +897,7 @@ html[lang="ar"] .header-back svg {
   opacity: 1;
 }
 .poster:focus-within {
-  outline: 3px solid #0fc5da;
+  outline: 3px solid #315fa9;
   outline-offset: 2px;
   z-index: 2;
 }
@@ -962,7 +962,7 @@ html[lang="ar"] .header-back svg {
   background: #52738766;
 }
 .watch-progress::-webkit-progress-value {
-  background: #06d0d5;
+  background: #f5c542;
 }
 .watch-status small {
   display: none;
@@ -2945,4 +2945,24 @@ html[data-theme="dark"] .card-info:focus-visible {
   outline: none;
   background: #f5c542;
   color: #14202e;
+}
+
+/* 1.17.5: no stray teal/green line along the bottom edge. The page
+   never scrolls horizontally, and in-page scrollbars stay hidden
+   (the WebView overlay scrollbar rendered as a green line). */
+html,
+body {
+  overflow-x: hidden;
+}
+main {
+  overflow-x: hidden;
+}
+main::-webkit-scrollbar,
+.home-recents-row::-webkit-scrollbar,
+.categories::-webkit-scrollbar,
+.category-rows::-webkit-scrollbar,
+.catalog-results::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }

@@ -271,6 +271,31 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.5 — MAC expiry, background counts, no green line
+
+- MAC/Stalker subscription expiry now shows on Home for portals where it
+  previously read "Not supplied by provider" while other players showed
+  the date. The refresh walks the known account endpoints in order
+  (`account_info/get_main_info`, `stb/get_profile`,
+  `account_info/get_account_info`, `tariff/get_tariff_plan`,
+  `stb/get_main_info`), parses every known expiry field (including
+  tariff/subscription blocks and remaining-days counters) and date
+  spelling (epoch s/ms, ISO, dotted/slashed/month-name), and caches the
+  last known expiry per account so it shows immediately on reconnect.
+- Sidebar category counts resolve in the background for every category
+  without opening each one: one page-1 `total_items` request per MAC
+  movie/series category (4-way bounded parallelism, a 429 stops further
+  requests and keeps partial results), one complete tally for MAC live
+  and Xtream/M3U. Counts persist per account+section for 6 hours, so
+  reopening shows numbers immediately and refreshes silently; updates
+  land progressively without scroll jumps or focus theft, and
+  resolution pauses during playback. Unknown still renders "…", never
+  a false 0.
+- Removed the stray green/teal line along the bottom of the home
+  screen: WebView overlay scrollbars are disabled, the page no longer
+  scrolls horizontally, in-page scrollbars are hidden, and the teal
+  progress/focus colours are replaced with the accent/yellow palette.
+
 ## Version 1.17.4 — Movie, series and episode synopsis
 
 - Every movie/series/episode card now has a visible ⓘ info button

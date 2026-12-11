@@ -185,6 +185,11 @@ public class MainActivity extends Activity {
   private void createWeb() {
     web = new WebView(this);
     web.setBackgroundColor(Color.rgb(226, 232, 241));
+    // The page scrolls inside #main; the WebView's own overlay scrollbars
+    // showed as a stray teal line along the bottom edge on some devices.
+    web.setHorizontalScrollBarEnabled(false);
+    web.setVerticalScrollBarEnabled(false);
+    web.setOverScrollMode(View.OVER_SCROLL_NEVER);
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(false);
@@ -1087,6 +1092,22 @@ public class MainActivity extends Activity {
               });
           break;
         }
+      case "categoryCounts":
+        {
+          Provider client = api;
+          if (client == null) break;
+          String kind = data.optString("kind", "vod");
+          if (!Arrays.asList("live", "vod", "series").contains(kind)) break;
+          List<String> ids = new ArrayList<>();
+          JSONArray requested = data.optJSONArray("categories");
+          if (requested != null)
+            for (int i = 0; i < requested.length() && ids.size() < 400; i++) {
+              String id = requested.optString(i, "").trim();
+              if (!id.isEmpty() && !id.equals("*") && !ids.contains(id)) ids.add(id);
+            }
+          if (!ids.isEmpty()) resolveCategoryCounts(client, kind, ids, accountGeneration);
+          break;
+        }
       case "episodes":
         {
           Provider client = api;
@@ -1902,8 +1923,17 @@ public class MainActivity extends Activity {
   private void refreshSubscription() {
     Provider client = api;
     if (client == null) return;
+    String key = accountKey();
     try {
-      emit("subscription", json("key", accountKey()).put("expiry", client.expiry.json()));
+      // Last known expiry for this account shows immediately; the live
+      // refresh below replaces it when the provider answers.
+      JSONObject shown = client.expiry.json();
+      if (client.expiry.status.equals("unknown")) {
+        String cached =
+            getSharedPreferences("subscription_expiry", 0).getString(key, "");
+        if (!cached.isEmpty()) shown = new JSONObject(cached);
+      }
+      emit("subscription", json("key", key).put("expiry", shown));
     } catch (Exception ignored) {
     }
     if (subscriptionRefreshing) return;
@@ -1920,6 +1950,11 @@ public class MainActivity extends Activity {
                 if (generation != accountGeneration || destroyed) return;
                 subscriptionRefreshing = false;
                 try {
+                  if (!client.expiry.status.equals("unknown"))
+                    getSharedPreferences("subscription_expiry", 0)
+                        .edit()
+                        .putString(key, client.expiry.json().toString())
+                        .apply();
                   emit(
                       "subscription",
                       new JSONObject()
@@ -1929,6 +1964,108 @@ public class MainActivity extends Activity {
                 }
               });
         });
+  }
+
+  /**
+   * Background sidebar counts: persisted per account+section (6h TTL, same
+   * as the catalogue cache) so reopening shows numbers immediately, then
+   * refreshed silently. Progressive emits update the sidebar in place;
+   * resolution pauses while a stream is playing so it never competes
+   * with playback bandwidth.
+   */
+  private void resolveCategoryCounts(
+      Provider client, String kind, List<String> ids, int generation) {
+    String key = accountKey();
+    JSONObject stored = new JSONObject();
+    long savedAt = 0;
+    try {
+      String raw = getSharedPreferences("category_counts", 0).getString(key + ":" + kind, "");
+      if (!raw.isEmpty()) {
+        JSONObject parsed = new JSONObject(raw);
+        savedAt = parsed.optLong("savedAt", 0);
+        stored = parsed.optJSONObject("counts");
+        if (stored == null) stored = new JSONObject();
+      }
+    } catch (Exception ignored) {
+    }
+    JSONObject cached = new JSONObject();
+    List<String> missing = new ArrayList<>();
+    for (String id : ids) {
+      if (stored.has(id)) {
+        try {
+          cached.put(id, stored.optLong(id));
+        } catch (Exception ignored) {
+        }
+      } else missing.add(id);
+    }
+    if (cached.length() > 0) emitCategoryCounts(kind, cached, generation);
+    boolean fresh = System.currentTimeMillis() - savedAt < CatalogCache.TTL_MS;
+    List<String> wanted = fresh ? missing : ids;
+    if (wanted.isEmpty()) return;
+    if (inPlayer && player != null && player.isPlaying()) {
+      // Pause during playback; retry shortly (generation-guarded).
+      main.postDelayed(
+          () -> {
+            if (generation == accountGeneration && !destroyed)
+              resolveCategoryCounts(client, kind, ids, generation);
+          },
+          20000);
+      return;
+    }
+    JSONObject base = stored;
+    workers.submit(
+        () -> {
+          try {
+            Map<String, Long> resolved = new ConcurrentHashMap<>();
+            JSONObject batch = new JSONObject();
+            client.categoryCounts(
+                kind,
+                wanted,
+                (id, count) -> {
+                  resolved.put(id, count);
+                  synchronized (batch) {
+                    try {
+                      batch.put(id, count);
+                      if (batch.length() >= 8) {
+                        emitCategoryCounts(kind, new JSONObject(batch.toString()), generation);
+                        List<String> sent = new ArrayList<>();
+                        Iterator<String> keys = batch.keys();
+                        while (keys.hasNext()) sent.add(keys.next());
+                        for (String sentId : sent) batch.remove(sentId);
+                      }
+                    } catch (Exception ignored) {
+                    }
+                  }
+                });
+            synchronized (batch) {
+              if (batch.length() > 0) emitCategoryCounts(kind, batch, generation);
+            }
+            if (!resolved.isEmpty() && generation == accountGeneration) {
+              JSONObject merged = new JSONObject(base.toString());
+              for (Map.Entry<String, Long> e : resolved.entrySet())
+                merged.put(e.getKey(), e.getValue());
+              getSharedPreferences("category_counts", 0)
+                  .edit()
+                  .putString(
+                      key + ":" + kind,
+                      new JSONObject()
+                          .put("savedAt", System.currentTimeMillis())
+                          .put("counts", merged)
+                          .toString())
+                  .apply();
+            }
+          } catch (Exception ignored) {
+            // Counts are an optimisation; the sidebar keeps "…" on failure.
+          }
+        });
+  }
+
+  private void emitCategoryCounts(String kind, JSONObject counts, int generation) {
+    if (generation != accountGeneration || destroyed) return;
+    try {
+      emit("categoryCounts", new JSONObject().put("kind", kind).put("counts", counts));
+    } catch (Exception ignored) {
+    }
   }
 
   private String tr(String en, String ar) {

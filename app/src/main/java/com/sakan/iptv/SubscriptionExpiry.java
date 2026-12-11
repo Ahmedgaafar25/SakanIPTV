@@ -2,8 +2,21 @@ package com.sakan.iptv;
 
 import java.text.*;
 import java.util.*;
+import java.util.regex.*;
 import org.json.*;
 
+/**
+ * Subscription expiry as reported by the provider. Xtream sends
+ * user_info.exp_date (epoch seconds, or null for unlimited). Stalker /
+ * Ministra MAC portals are inconsistent: the date may ride on
+ * get_profile (expire_billing_date), on account_info get_main_info
+ * (end_date, sometimes nested under account_info), inside a tariff /
+ * subscription block, as epoch seconds/milliseconds, as a formatted
+ * date in many spellings, or only as a remaining-days counter. Other
+ * players show the date for portals where we showed "not supplied",
+ * so every known field, nesting and format is tried before giving up.
+ * Only status + timestamp leave this class — never account fields.
+ */
 final class SubscriptionExpiry {
   final String status;
   final long at;
@@ -17,65 +30,166 @@ final class SubscriptionExpiry {
     return new SubscriptionExpiry("unknown", 0);
   }
 
+  private static final String[] MAC_FIELDS = {
+    "expire_billing_date",
+    "expirydate",
+    "expiry_date",
+    "expire_date",
+    "expiration_date",
+    "valid_until",
+    "tariff_expire_date",
+    "tariff_end_date",
+    "plan_end_date",
+    "subscription_end_date",
+    "subscription_end",
+    "account_expire_date",
+    "end_date",
+    "enddate",
+    "date_end",
+    "exp_date",
+    "expdate",
+    "expires_at",
+    "expires",
+    "expiry",
+    "expire",
+    "expiration",
+    "expire_time",
+    "expiry_time",
+    "end_time",
+    "valid_to",
+    "active_until"
+  };
+
+  private static final String[] DAY_FIELDS = {
+    "days_left", "remaining_days", "expire_days", "days_remaining", "left_days"
+  };
+
+  private static final String[] NESTS = {
+    "account_info",
+    "profile",
+    "user_info",
+    "user",
+    "data",
+    "tariff",
+    "tariff_plan",
+    "subscription",
+    "plan",
+    "account",
+    "stb",
+    "main_info",
+    "info"
+  };
+
   static SubscriptionExpiry parse(JSONObject data, boolean xtream, TimeZone zone) {
     if (data == null) return unknown();
-    for (String field :
-        xtream
-            ? new String[] {"exp_date"}
-            : new String[] {
-              "expire_billing_date",
-              "expirydate",
-              "expiry_date",
-              "expire_date",
-              "expiration_date",
-              "valid_until",
-              "tariff_expire_date",
-              "end_date",
-              "exp_date"
-            }) {
+    for (String field : xtream ? new String[] {"exp_date"} : MAC_FIELDS) {
       if (!data.has(field)) continue;
       Object value = data.opt(field);
-      if (value == JSONObject.NULL)
-        return xtream ? new SubscriptionExpiry("unlimited", 0) : unknown();
-      String text = String.valueOf(value).trim();
-      if (text.equalsIgnoreCase("unlimited") || text.equalsIgnoreCase("never"))
-        return new SubscriptionExpiry("unlimited", 0);
-      try {
-        long stamp = Long.parseLong(text);
-        if (stamp > 100000000000L) stamp /= 1000;
-        if (stamp > 0 && stamp < 10413792000L) return new SubscriptionExpiry("dated", stamp * 1000);
-      } catch (Exception ignored) {
+      if (value == JSONObject.NULL) {
+        if (xtream) return new SubscriptionExpiry("unlimited", 0);
+        continue;
       }
-      for (String pattern :
-          new String[] {
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd'T'HH:mm:ss",
-            "yyyy-MM-dd",
-            "yyyy/MM/dd",
-            "dd.MM.yyyy",
-            "dd/MM/yyyy",
-            "dd-MM-yyyy",
-            "MMMM d, yyyy"
-          })
+      SubscriptionExpiry parsed = parseValue(String.valueOf(value).trim(), zone);
+      if (!parsed.status.equals("unknown")) return parsed;
+    }
+    if (!xtream) {
+      // Some portals only report how many days are left.
+      for (String field : DAY_FIELDS) {
+        if (!data.has(field)) continue;
         try {
-          SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ENGLISH);
-          format.setLenient(false);
-          format.setTimeZone(zone);
-          ParsePosition pos = new ParsePosition(0);
-          Date date = format.parse(text, pos);
-          if (date != null && pos.getIndex() == text.length() && date.getTime() > 0)
-            return new SubscriptionExpiry("dated", date.getTime());
+          double days = Double.parseDouble(String.valueOf(data.opt(field)).trim());
+          if (days > 0 && days < 36500)
+            return new SubscriptionExpiry(
+                "dated", System.currentTimeMillis() + Math.round(days * 86400000.0));
         } catch (Exception ignored) {
         }
-    }
-    // Some portals nest the account block (account_info / profile / user).
-    for (String nest : new String[] {"account_info", "profile", "user_info", "user", "data"}) {
-      JSONObject child = data.optJSONObject(nest);
-      if (child != null && child != data) {
-        SubscriptionExpiry nested = parse(child, xtream, zone);
-        if (!nested.status.equals("unknown")) return nested;
       }
     }
+    for (String nest : NESTS) {
+      Object child = data.opt(nest);
+      SubscriptionExpiry nested = parseAny(child, xtream, zone);
+      if (!nested.status.equals("unknown")) return nested;
+    }
+    return unknown();
+  }
+
+  /** Parses a portal payload that may be an object or an array wrapping one. */
+  static SubscriptionExpiry parseAny(Object payload, boolean xtream, TimeZone zone) {
+    if (payload instanceof JSONObject) return parse((JSONObject) payload, xtream, zone);
+    if (payload instanceof JSONArray) {
+      JSONArray arr = (JSONArray) payload;
+      for (int i = 0; i < arr.length(); i++) {
+        SubscriptionExpiry parsed = parseAny(arr.opt(i), xtream, zone);
+        if (!parsed.status.equals("unknown")) return parsed;
+      }
+    }
+    return unknown();
+  }
+
+  private static SubscriptionExpiry parseValue(String text, TimeZone zone) {
+    if (text.isEmpty()
+        || text.equalsIgnoreCase("null")
+        || text.equals("0")
+        || text.equalsIgnoreCase("false")) return unknown();
+    if (text.equalsIgnoreCase("unlimited")
+        || text.equalsIgnoreCase("never")
+        || text.equalsIgnoreCase("lifetime")) return new SubscriptionExpiry("unlimited", 0);
+    // Epoch seconds / milliseconds, possibly as a float string.
+    try {
+      double stamp = Double.parseDouble(text);
+      if (stamp > 100000000000.0) stamp /= 1000.0;
+      if (stamp > 946684800.0 && stamp < 10413792000.0)
+        return new SubscriptionExpiry("dated", Math.round(stamp * 1000.0));
+    } catch (Exception ignored) {
+    }
+    // ISO timestamps with zone designators: normalise to a plain local form.
+    String cleaned =
+        text.replaceAll("(?<=\\d)T(?=\\d)", " ")
+            .replaceAll("(?i)(Z|[+-]\\d{2}:?\\d{2})$", "")
+            .replaceAll("\\.\\d{1,6}(?= |$)", "")
+            .trim();
+    for (String candidate : new String[] {text, cleaned}) {
+      SubscriptionExpiry parsed = parseDate(candidate, zone);
+      if (!parsed.status.equals("unknown")) return parsed;
+    }
+    // Date embedded in a longer label, e.g. "Expires: 2030-01-01".
+    Matcher iso = Pattern.compile("\\d{4}-\\d{2}-\\d{2}").matcher(text);
+    if (iso.find()) return parseDate(iso.group(), zone);
+    Matcher dotted = Pattern.compile("\\d{2}\\.\\d{2}\\.\\d{4}").matcher(text);
+    if (dotted.find()) return parseDate(dotted.group(), zone);
+    return unknown();
+  }
+
+  private static SubscriptionExpiry parseDate(String text, TimeZone zone) {
+    for (String pattern :
+        new String[] {
+          "yyyy-MM-dd HH:mm:ss",
+          "yyyy-MM-dd HH:mm",
+          "yyyy-MM-dd",
+          "yyyy/MM/dd HH:mm:ss",
+          "yyyy/MM/dd",
+          "dd.MM.yyyy HH:mm:ss",
+          "dd.MM.yyyy",
+          "dd/MM/yyyy HH:mm:ss",
+          "dd/MM/yyyy",
+          "dd-MM-yyyy HH:mm:ss",
+          "dd-MM-yyyy",
+          "MM/dd/yyyy",
+          "d MMM yyyy",
+          "dd MMM yyyy",
+          "MMM d, yyyy",
+          "MMMM d, yyyy"
+        })
+      try {
+        SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ENGLISH);
+        format.setLenient(false);
+        format.setTimeZone(zone);
+        ParsePosition pos = new ParsePosition(0);
+        Date date = format.parse(text, pos);
+        if (date != null && pos.getIndex() == text.length() && date.getTime() > 0)
+          return new SubscriptionExpiry("dated", date.getTime());
+      } catch (Exception ignored) {
+      }
     return unknown();
   }
 

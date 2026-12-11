@@ -136,6 +136,34 @@ const countOf = (b, id) => {
   assert.equal(countOf(b, "7"), "1", "complete refresh replaces tallies");
   assert.equal(countOf(b, "9"), "12");
 
+  // 1.17.5: counts resolve in the background without opening each
+  // category. Native is asked once with the visible category ids, and
+  // progressive categoryCounts events replace "…" in place.
+  const b2 = boot();
+  b2.event("state", { deviceMode: "mobile", language: "en", accounts: [] });
+  b2.event("connected", { key: "test", name: "Test", mode: "MAC" });
+  b2.d.querySelector("[data-section=vod]").click();
+  const req2 = b2.lastCatalog().request;
+  b2.event("catalogStart", { request: req2, kind: "vod", categories });
+  const countCalls = b2.calls.filter((c) => c[0] === "categoryCounts");
+  assert.equal(countCalls.length, 1, "background counts requested once");
+  assert.deepEqual(countCalls[0][1].categories, ["7", "9", "11"]);
+  assert.equal(countOf(b2, "9"), "…");
+  b2.event("categoryCounts", { kind: "vod", counts: { 9: 42 } });
+  assert.equal(countOf(b2, "9"), "42", "resolved count without opening category");
+  assert.equal(countOf(b2, "11"), "…", "unresolved stays placeholder");
+  b2.event("categoryCounts", { kind: "vod", counts: { 11: 0, 7: 275 } });
+  assert.equal(countOf(b2, "11"), "0", "resolved empty is a real 0");
+  assert.equal(countOf(b2, "7"), "275");
+  assert.deepEqual(b2.errors, []);
+  b2.dom.window.close();
+
+  // 1.17.5: no teal/green line along the bottom edge.
+  const css = fs.readFileSync("app/src/main/assets/app.css", "utf8");
+  assert(!css.includes("#06d0d5") && !css.includes("#0fc5da"), "no teal line colours");
+  assert(css.includes("overflow-x: hidden"), "no horizontal page scroll");
+  assert(css.includes("::-webkit-scrollbar"), "in-page scrollbars hidden");
+
   assert.deepEqual(b.errors, []);
   b.dom.window.close();
   console.log("category-counts: ok");

@@ -442,6 +442,9 @@ public final class Provider {
         Object o = portal("stb", "handshake", "&token=");
         token = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
         if (token.isEmpty()) throw new Exception("البوابة لم ترجع رمز دخول");
+        // Some portals already carry the expiry on the handshake reply.
+        SubscriptionExpiry handshakeExpiry = SubscriptionExpiry.parseAny(o, false, serverZone);
+        if (!handshakeExpiry.status.equals("unknown")) expiry = handshakeExpiry;
         break;
       } catch (Exception e) {
         last = e;
@@ -451,16 +454,7 @@ public final class Provider {
       throw new Exception(
           "تعذر تسجيل MAC. راجع رابط البوابة وتفعيل اشتراكك. "
               + (last == null ? "" : last.getMessage()));
-    Object info =
-        portal(
-            "stb",
-            "get_profile",
-            "&hd=1&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi&auth_second_step=1&sn="
-                + enc(profile.optString("serial"))
-                + "&device_id="
-                + enc(profile.optString("device"))
-                + "&device_id2="
-                + enc(profile.optString("device")));
+    Object info = portal("stb", "get_profile", profileExtra());
     if (!(info instanceof JSONObject) || ((JSONObject) info).length() == 0)
       throw new LoginFailure(
           "portal", "البوابة لم تؤكد صلاحية الحساب. راجع رابط البوابة وعنوان MAC.");
@@ -469,26 +463,58 @@ public final class Provider {
     if (((JSONObject) info).has("error")
         && !((JSONObject) info).optString("error").matches("(?i)0|false|"))
       throw new LoginFailure("portal", "البوابة رفضت الحساب. راجع عنوان MAC وتفعيل الاشتراك.");
-    if (info instanceof JSONObject)
-      expiry = SubscriptionExpiry.parse((JSONObject) info, false, serverZone);
+    SubscriptionExpiry profileExpiry = SubscriptionExpiry.parseAny(info, false, serverZone);
+    if (!profileExpiry.status.equals("unknown")) expiry = profileExpiry;
     if (info instanceof JSONObject && ((JSONObject) info).optInt("blocked", 0) == 1)
       throw new LoginFailure("subscription", "هذا الاشتراك موقوف لدى المزود");
   }
 
+  private String profileExtra() {
+    return "&hd=1&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi"
+        + "&auth_second_step=1&sn="
+        + enc(profile.optString("serial"))
+        + "&device_id="
+        + enc(profile.optString("device"))
+        + "&device_id2="
+        + enc(profile.optString("device"));
+  }
+
   public void refreshSubscription() throws Exception {
     if (m3uMode) return;
-    Object response = macMode ? portal("account_info", "get_main_info", "") : request(xc("", ""));
-    if (!(response instanceof JSONObject)) return;
-    JSONObject data = (JSONObject) response;
-    if (macMode) {
-      JSONObject nested = data.optJSONObject("account_info");
-      if (nested != null) data = nested;
-    } else {
-      data = data.optJSONObject("user_info");
+    if (!macMode) {
+      Object response = request(xc("", ""));
+      if (!(response instanceof JSONObject)) return;
+      JSONObject data = ((JSONObject) response).optJSONObject("user_info");
       if (data == null || data.optInt("auth", 0) != 1) return;
+      SubscriptionExpiry value = SubscriptionExpiry.parse(data, true, serverZone);
+      if (!value.status.equals("unknown")) expiry = value;
+      return;
     }
-    SubscriptionExpiry value = SubscriptionExpiry.parse(data, !macMode, serverZone);
-    if (!value.status.equals("unknown")) expiry = value;
+    // MAC portals disagree on where the expiry lives; other players show
+    // it for portals where get_main_info alone gave us nothing. Walk the
+    // known account endpoints (bounded, stop at the first real answer):
+    // account_info main info, the STB profile, account_info variants and
+    // the tariff plan block.
+    String[][] attempts = {
+      {"account_info", "get_main_info", ""},
+      {"stb", "get_profile", profileExtra()},
+      {"account_info", "get_account_info", ""},
+      {"tariff", "get_tariff_plan", ""},
+      {"stb", "get_main_info", ""}
+    };
+    for (String[] attempt : attempts) {
+      try {
+        SubscriptionExpiry value =
+            SubscriptionExpiry.parseAny(
+                portal(attempt[0], attempt[1], attempt[2]), false, serverZone);
+        if (!value.status.equals("unknown")) {
+          expiry = value;
+          return;
+        }
+      } catch (Exception ignored) {
+        // Optional account endpoints: a missing module must not fail refresh.
+      }
+    }
   }
 
   String artworkUrl(String raw) {
@@ -835,6 +861,111 @@ public final class Provider {
     return list;
   }
 
+  /** Receives one resolved category count as soon as it is known. */
+  public interface CountSink {
+    void accept(String categoryId, long count);
+  }
+
+  private static final int COUNT_CONCURRENCY = 4;
+
+  /**
+   * Resolves sidebar counts for {@code categoryIds} (in priority order)
+   * without downloading whole categories. MAC movie/series categories
+   * cost one ordered_list page-1 request each and read the portal's own
+   * total_items; MAC live counts come from the single get_all_channels
+   * payload; Xtream/M3U count the complete all-items catalogue. Bounded
+   * parallelism, a 429 stops further portal requests and keeps partial
+   * results, and unknown categories are simply absent from the result
+   * (the UI keeps showing "…" for them, never a false 0).
+   */
+  public Map<String, Long> categoryCounts(
+      String kind, List<String> categoryIds, CountSink sink) throws Exception {
+    Map<String, Long> result = new ConcurrentHashMap<>();
+    List<String> wanted = new ArrayList<>();
+    for (String id : categoryIds)
+      if (id != null && !id.trim().isEmpty() && !id.equals("*") && !wanted.contains(id.trim()))
+        wanted.add(id.trim());
+    if (wanted.isEmpty()) return result;
+    if (!macMode || kind.equals("live")) {
+      // One complete catalogue pass counts every category at once.
+      Map<String, Long> tally = new HashMap<>();
+      for (Item item : items(kind, "*")) {
+        Set<String> seen = new HashSet<>();
+        List<String> ids = new ArrayList<>();
+        ids.add(item.category);
+        ids.addAll(item.categories);
+        for (String raw : ids) {
+          String id = raw == null ? "" : raw.trim();
+          if (!id.isEmpty() && !id.equals("*") && seen.add(id))
+            tally.merge(id, 1L, Long::sum);
+        }
+      }
+      for (String id : wanted) {
+        long count = tally.getOrDefault(id, 0L);
+        result.put(id, count);
+        if (sink != null) sink.accept(id, count);
+      }
+      return result;
+    }
+    AtomicBoolean rateLimited = new AtomicBoolean();
+    ExecutorService pool = Executors.newFixedThreadPool(COUNT_CONCURRENCY);
+    try {
+      List<Future<?>> futures = new ArrayList<>();
+      for (String id : wanted)
+        futures.add(
+            pool.submit(
+                () -> {
+                  if (rateLimited.get()) return;
+                  try {
+                    long count = macCategoryCount(kind, id);
+                    if (count >= 0) {
+                      result.put(id, count);
+                      if (sink != null) sink.accept(id, count);
+                    }
+                  } catch (HttpFailure e) {
+                    if (e.status == 429) rateLimited.set(true);
+                  } catch (Exception ignored) {
+                    // One bad category must not lose the rest.
+                  }
+                }));
+      for (Future<?> future : futures) {
+        try {
+          future.get(60, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    return result;
+  }
+
+  /** Page-1 total_items for one MAC category, or -1 when unknowable cheaply. */
+  private long macCategoryCount(String kind, String category) throws Exception {
+    List<String> variants = new ArrayList<>();
+    if (kind.equals("series") && !seriesModuleMissing) {
+      variants.add("&category=" + enc(category) + "&movie_id=0&season_id=0&episode_id=0");
+      variants.add("&category=" + enc(category));
+      for (String extra : variants) {
+        MacPage page = macPage("series", extra + "&sortby=added", 1);
+        if (!page.listPayload) continue;
+        if (page.totalItems >= 0) return page.totalItems;
+        if (page.rows.isEmpty()) return 0;
+        if (page.totalPages == 1) return page.rows.size();
+        return -1;
+      }
+      // No series module answer: series hide inside VOD flagged is_series,
+      // which total_items cannot separate — leave unknown rather than lie.
+      return -1;
+    }
+    MacPage page = macPage("vod", "&category=" + enc(category) + "&sortby=added", 1);
+    if (!page.listPayload) return -1;
+    if (page.totalItems >= 0) return page.totalItems;
+    if (page.rows.isEmpty()) return 0;
+    if (page.totalPages == 1) return page.rows.size();
+    return -1;
+  }
+
   /** Category parameter spellings portals accept for "all" / a real category. */
   static List<String> categoryVariants(String category) {
     if (category == null || category.equals("*") || category.isEmpty())
@@ -868,11 +999,18 @@ public final class Provider {
     final List<JSONObject> rows;
     final int totalPages;
     final boolean listPayload;
+    /** Portal-reported total_items for the list, or -1 when not reported. */
+    final long totalItems;
 
     MacPage(List<JSONObject> rows, int totalPages, boolean listPayload) {
+      this(rows, totalPages, listPayload, -1);
+    }
+
+    MacPage(List<JSONObject> rows, int totalPages, boolean listPayload, long totalItems) {
       this.rows = rows;
       this.totalPages = totalPages;
       this.listPayload = listPayload;
+      this.totalItems = totalItems;
     }
   }
 
@@ -999,15 +1137,19 @@ public final class Provider {
       if (j != null) rows.add(j);
     }
     int total = 1;
-    if (o instanceof JSONObject && !rows.isEmpty()) {
+    long totalItems = -1;
+    if (o instanceof JSONObject) {
       JSONObject data = (JSONObject) o;
-      double totalItems = data.optDouble("total_items", 0);
-      double perPage = data.optDouble("max_page_items", rows.size());
-      if (totalItems > rows.size() && perPage > 0)
-        total = (int) Math.ceil(totalItems / perPage);
-      else if (totalItems <= 0 && rows.size() >= 10) total = -1; // totals unknown
+      double reported = data.optDouble("total_items", 0);
+      if (reported > 0) totalItems = Math.round(reported);
+      else if (rows.isEmpty() && data.has("total_items")) totalItems = 0;
+      if (!rows.isEmpty()) {
+        double perPage = data.optDouble("max_page_items", rows.size());
+        if (reported > rows.size() && perPage > 0) total = (int) Math.ceil(reported / perPage);
+        else if (reported <= 0 && rows.size() >= 10) total = -1; // totals unknown
+      }
     }
-    return new MacPage(rows, total, true);
+    return new MacPage(rows, total, true, totalItems);
   }
 
   /**

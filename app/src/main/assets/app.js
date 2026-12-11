@@ -109,6 +109,8 @@ const state = {
   libraries: {},
   libraryComplete: {},
   categories: {},
+  categoryCounts: {},
+  countsRequested: {},
   pending: {},
   requests: {},
   errors: {},
@@ -264,16 +266,36 @@ function categoryCounter(kind) {
       }
     }
   const completeAll = libraryIsComplete(kind);
+  const resolved = state.categoryCounts[kind] || {};
   return (categoryId) => {
     const id = normCategoryId(categoryId);
     if (id === "*")
       return all && (all.length || completeAll) ? all.length : "…";
     const own = library(kind, id);
     const n = Math.max(counts[id] || 0, own ? own.length : 0);
+    // Background-resolved total (portal total_items / complete tally,
+    // persisted natively): authoritative even when the all-items
+    // library is still partial, so counts appear without opening
+    // every category. A resolved 0 is a known-empty category.
+    if (Object.prototype.hasOwnProperty.call(resolved, id))
+      return Math.max(Number(resolved[id]) || 0, n);
     if (n > 0) return n;
     if (completeAll || (own && libraryIsComplete(kind, id))) return 0;
     return "…";
   };
+}
+// Ask native to resolve sidebar counts in the background (one cheap
+// page-1 total per MAC category, bounded parallelism, persisted cache).
+// Once per section per session; a catalogue refresh re-arms it.
+function requestCategoryCounts(kind) {
+  if (!state.connected) return;
+  const categories = state.categories[kind] || [];
+  const ids = categories.map((c) => normCategoryId(c.id)).filter((id) => id && id !== "*");
+  if (!ids.length) return;
+  const signature = ids.join(",");
+  if (state.countsRequested[kind] === signature) return;
+  state.countsRequested[kind] = signature;
+  call("categoryCounts", { kind, categories: ids });
 }
 function requestLibrary(kind, cat = "*", refresh = false) {
   if (!state.connected) return;
@@ -2429,7 +2451,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.17.3 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.17.5 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;
@@ -2571,6 +2593,8 @@ window.NativeEvents = function (raw) {
     state.pending = {};
     state.errors = {};
     state.categories = {};
+    state.categoryCounts = {};
+    state.countsRequested = {};
     idle();
     closeModal();
     setConnected();
@@ -2619,6 +2643,11 @@ window.NativeEvents = function (raw) {
     if (r) {
       r.items = [];
       r.categories = d.categories || r.categories || [];
+      if (!r.episodes && r.categories.length) {
+        state.categories[r.kind] = r.categories;
+        requestCategoryCounts(r.kind);
+        if (state.page === r.kind && !state.modal) render();
+      }
       if (!r.episodes)
         state.libraryComplete[r.kind + ":" + r.category] = false;
     }
@@ -2666,6 +2695,8 @@ window.NativeEvents = function (raw) {
         state.libraryComplete[k] = d.complete !== false;
         if (r.categories && r.categories.length)
           state.categories[r.kind] = r.categories;
+        if (r.refresh) delete state.countsRequested[r.kind];
+        requestCategoryCounts(r.kind);
         if (r.refresh) {
           state.refreshing[r.kind] = false;
           state.lastRefresh[r.kind] = Date.now();
@@ -2690,6 +2721,21 @@ window.NativeEvents = function (raw) {
         document.querySelector("#content [data-open]")?.focus({
           preventScroll: true,
         });
+    }
+  } else if (type === "categoryCounts") {
+    if (d.kind && d.counts) {
+      const known = state.categoryCounts[d.kind] || (state.categoryCounts[d.kind] = {});
+      let changed = false;
+      for (const [id, value] of Object.entries(d.counts)) {
+        const n = Number(value);
+        if (Number.isFinite(n) && known[id] !== n) {
+          known[id] = n;
+          changed = true;
+        }
+      }
+      // Progressive in-place update; render() preserves sidebar scroll
+      // and focus, so counts landing never jump the list.
+      if (changed && state.page === d.kind && !state.modal) render();
     }
   } else if (type === "refreshTimes") {
     if (state.connected && d.key === state.connected.key) {
