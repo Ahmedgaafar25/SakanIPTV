@@ -271,6 +271,33 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.0 — Local QR sync between phone and TV
+
+- Settings gains **Sync with another device** (المزامنة مع جهاز آخر). On the
+  TV choose **Show QR for sync** (عرض QR للمزامنة); on the phone choose
+  **Scan QR** (مسح QR) and point the camera at the TV. Both devices must be
+  on the same Wi-Fi; there is no cloud account.
+- After pairing, the phone asks the direction first — **from phone to TV**
+  or **from TV to phone** — and the receiving device shows a summary
+  (accounts, favorites, history, resume points) and must confirm before
+  anything is replaced. Sync transfers the same data as the encrypted
+  backup: accounts, favorites, history/resume, hidden/locked category
+  layout and settings, replacing the receiver's data like a backup restore.
+- The QR code carries a one-time random token and expires in 5 minutes;
+  the TV runs a temporary local server only while the sync screen is open
+  and stops after one transfer, cancel, or expiry. The payload crosses the
+  LAN as the same AES-GCM encrypted backup envelope, keyed by the pairing
+  token, so credentials are never sent in plaintext.
+- If the camera is unavailable or permission is denied, the phone can enter
+  the address and 6-digit code shown under the QR code manually. Expired or
+  already-used codes, wrong codes, unreachable devices (different Wi-Fi)
+  and incompatible app versions show a clear message with a retry path.
+- JVM tests cover the QR payload, token expiry/single-use/attempt lock,
+  direction and receiver-confirm gating over a localhost server, and the
+  encrypted round-trip; DOM tests cover the settings actions and the
+  TV/phone default button order. A real two-device sync still needs device
+  testing.
+
 ## Version 1.17.6 — Bottom line root cause, MAC expiry diagnostics, header refresh
 
 - The stray line along the bottom of Home is fixed at the root: it was

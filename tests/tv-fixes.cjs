@@ -267,6 +267,8 @@ function boot() {
     "fontSize",
     "format",
     "agent",
+    "syncShowQr",
+    "syncScanQr",
     "exportBackup",
     "importBackup",
     "checkUpdates",

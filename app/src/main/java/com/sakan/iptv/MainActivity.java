@@ -91,6 +91,12 @@ public class MainActivity extends Activity {
   private char[] pendingBackupPassphrase;
   private static final int REQUEST_EXPORT_BACKUP = 4101;
   private static final int REQUEST_IMPORT_BACKUP = 4102;
+  private static final int REQUEST_SYNC_SCAN = 4103;
+  private static final int REQUEST_SYNC_CAMERA = 4104;
+  private SyncEngine syncEngine;
+  private AlertDialog syncDialog;
+  private TextView syncStatusText;
+  private volatile boolean syncCancelled = false;
 
   private android.content.SharedPreferences prefs() {
     return getSharedPreferences("options", 0);
@@ -357,7 +363,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.17.0")
+              .put("version", "1.18.0")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -613,7 +619,9 @@ public class MainActivity extends Activity {
                 "parental",
                 "organize",
                 "exportBackup",
-                "importBackup")
+                "importBackup",
+                "syncShowQr",
+                "syncScanQr")
             .contains(action)) {
       parental.require(
           () -> {
@@ -1233,6 +1241,12 @@ public class MainActivity extends Activity {
         break;
       case "importBackup":
         promptBackup(false);
+        break;
+      case "syncShowQr":
+        showSyncQr();
+        break;
+      case "syncScanQr":
+        scanSyncQr();
         break;
       case "settings":
         {
@@ -4511,6 +4525,646 @@ public class MainActivity extends Activity {
     return field;
   }
 
+  // ---- Local sync phone/TV over the same Wi-Fi via QR (1.18.0) ----
+
+  private String syncDeviceName() {
+    String name = "";
+    try {
+      name = android.provider.Settings.Global.getString(getContentResolver(), "device_name");
+    } catch (Exception ignored) {
+    }
+    if (name == null || name.trim().isEmpty()) name = Build.MODEL;
+    return name == null || name.trim().isEmpty() ? "Sakan IPTV" : name.trim();
+  }
+
+  private String syncKindLabel(boolean tv) {
+    return tv ? tr("the TV", "الشاشة") : tr("the phone", "الموبايل");
+  }
+
+  private boolean syncIsTv() {
+    return deviceMode().equals("tv");
+  }
+
+  private String localIpAddress() {
+    String fallback = "";
+    try {
+      Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+      while (interfaces.hasMoreElements()) {
+        NetworkInterface iface = interfaces.nextElement();
+        if (!iface.isUp() || iface.isLoopback()) continue;
+        Enumeration<InetAddress> addresses = iface.getInetAddresses();
+        while (addresses.hasMoreElements()) {
+          InetAddress address = addresses.nextElement();
+          if (address instanceof Inet4Address && address.isSiteLocalAddress()) {
+            String ip = address.getHostAddress();
+            String name = iface.getName().toLowerCase(java.util.Locale.US);
+            if (name.startsWith("wlan") || name.startsWith("eth")) return ip;
+            if (fallback.isEmpty()) fallback = ip;
+          }
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    return fallback;
+  }
+
+  private String syncSummaryText(JSONObject summary) {
+    if (summary == null) summary = new JSONObject();
+    return tr(
+        "Accounts: "
+            + summary.optInt("accounts")
+            + " · Favorites: "
+            + summary.optInt("favorites")
+            + " · History entries: "
+            + summary.optInt("history")
+            + " · Resume points: "
+            + summary.optInt("progress"),
+        "الحسابات: "
+            + summary.optInt("accounts")
+            + " · المفضلة: "
+            + summary.optInt("favorites")
+            + " · عناصر آخر المشاهدات: "
+            + summary.optInt("history")
+            + " · نقاط الاستكمال: "
+            + summary.optInt("progress"));
+  }
+
+  private void closeSyncDialog() {
+    main.post(
+        () -> {
+          if (syncDialog != null && syncDialog.isShowing()) syncDialog.dismiss();
+          syncDialog = null;
+          syncStatusText = null;
+        });
+  }
+
+  private void syncMessage(String message) {
+    main.post(
+        () -> {
+          if (destroyed) return;
+          closeSyncDialog();
+          syncDialog =
+              new AlertDialog.Builder(this)
+                  .setTitle(tr("Sync with another device", "المزامنة مع جهاز آخر"))
+                  .setMessage(message)
+                  .setPositiveButton(tr("OK", "حسنًا"), null)
+                  .show();
+        });
+  }
+
+  private void showSyncProgress(String text, Runnable cancel) {
+    main.post(
+        () -> {
+          if (destroyed) return;
+          closeSyncDialog();
+          LinearLayout layout = new LinearLayout(this);
+          layout.setOrientation(LinearLayout.VERTICAL);
+          layout.setPadding(dp(24), dp(16), dp(24), dp(8));
+          ProgressBar bar = new ProgressBar(this);
+          layout.addView(bar);
+          syncStatusText = new TextView(this);
+          syncStatusText.setText(text);
+          syncStatusText.setTextSize(16);
+          layout.addView(syncStatusText);
+          AlertDialog.Builder builder =
+              new AlertDialog.Builder(this)
+                  .setTitle(tr("Sync with another device", "المزامنة مع جهاز آخر"))
+                  .setView(layout)
+                  .setCancelable(false);
+          if (cancel != null)
+            builder.setNegativeButton(tr("Cancel", "إلغاء"), (d, w) -> cancel.run());
+          syncDialog = builder.show();
+        });
+  }
+
+  private void updateSyncStatus(String text) {
+    main.post(
+        () -> {
+          if (syncStatusText != null) syncStatusText.setText(text);
+        });
+  }
+
+  /** Blocking confirmation shown on the receiving/sending device; called off the main thread. */
+  private boolean confirmSyncDialog(String title, String message, String positiveLabel) {
+    CountDownLatch latch = new CountDownLatch(1);
+    boolean[] answer = {false};
+    main.post(
+        () -> {
+          if (destroyed) {
+            latch.countDown();
+            return;
+          }
+          closeSyncDialog();
+          syncDialog =
+              new AlertDialog.Builder(this)
+                  .setTitle(title)
+                  .setMessage(message)
+                  .setCancelable(false)
+                  .setPositiveButton(
+                      positiveLabel,
+                      (d, w) -> {
+                        answer[0] = true;
+                        latch.countDown();
+                      })
+                  .setNegativeButton(
+                      tr("Cancel", "إلغاء"),
+                      (d, w) -> latch.countDown())
+                  .show();
+        });
+    try {
+      latch.await(120, TimeUnit.SECONDS);
+    } catch (InterruptedException ignored) {
+    }
+    return answer[0];
+  }
+
+  private SyncEngine.Listener syncListener() {
+    return new SyncEngine.Listener() {
+      @Override
+      public String deviceName() {
+        return syncDeviceName();
+      }
+
+      @Override
+      public JSONObject summary() throws Exception {
+        return SyncPairing.summary(backupPayload());
+      }
+
+      @Override
+      public String createEnvelope(String secret) throws Exception {
+        return BackupCrypto.encrypt(secret.toCharArray(), backupPayload().toString());
+      }
+
+      @Override
+      public boolean confirmReceive(String peerName, JSONObject summary) {
+        boolean ok =
+            confirmSyncDialog(
+                tr("Receive sync data?", "استقبال بيانات المزامنة؟"),
+                tr(
+                    peerName
+                        + " wants to sync to this device.\n"
+                        + syncSummaryText(summary)
+                        + "\n\nThis replaces the accounts, favorites, history and settings"
+                        + " currently on this device.",
+                    peerName
+                        + " عاوز يزامن إلى هذا الجهاز.\n"
+                        + syncSummaryText(summary)
+                        + "\n\nده هيستبدل الحسابات والمفضلة وآخر المشاهدات والإعدادات الموجودة"
+                        + " حاليًا على هذا الجهاز."),
+                tr("Replace and sync", "استبدال ومزامنة"));
+        if (ok)
+          showSyncProgress(
+              tr("Syncing… keep both devices on the same Wi-Fi.", "جارٍ المزامنة… خلي الجهازين على نفس الواي فاي."),
+              null);
+        return ok;
+      }
+
+      @Override
+      public boolean confirmSend(String peerName) {
+        boolean ok =
+            confirmSyncDialog(
+                tr("Send sync data?", "إرسال بيانات المزامنة؟"),
+                tr(
+                    peerName
+                        + " wants to receive this device's accounts, favorites, history and"
+                        + " settings. The data on "
+                        + peerName
+                        + " will be replaced.",
+                    peerName
+                        + " عاوز يستقبل حسابات ومفضلة وآخر مشاهدات وإعدادات هذا الجهاز."
+                        + " البيانات الموجودة على "
+                        + peerName
+                        + " هتتستبدل."),
+                tr("Send", "إرسال"));
+        if (ok)
+          showSyncProgress(
+              tr("Syncing… keep both devices on the same Wi-Fi.", "جارٍ المزامنة… خلي الجهازين على نفس الواي فاي."),
+              null);
+        return ok;
+      }
+
+      @Override
+      public void applyPayload(JSONObject payload) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        Exception[] failure = {null};
+        main.post(
+            () -> {
+              try {
+                restoreBackup(payload);
+              } catch (Exception e) {
+                failure[0] = e;
+              } finally {
+                latch.countDown();
+              }
+            });
+        latch.await(60, TimeUnit.SECONDS);
+        if (failure[0] != null) throw failure[0];
+      }
+
+      @Override
+      public void status(String stage, String peerName) {
+        if (stage.equals("paired")) {
+          updateSyncStatus(
+              tr(
+                  "Connected to " + peerName + ". Choose the sync direction on that device.",
+                  "اتصل بـ " + peerName + ". اختر اتجاه المزامنة من ذلك الجهاز."));
+        } else if (stage.equals("done")) {
+          syncMessage(
+              tr(
+                  "Sync complete. Accounts, favorites, history and settings are up to date.",
+                  "اكتملت المزامنة. الحسابات والمفضلة وآخر المشاهدات والإعدادات محدّثة."));
+        } else if (stage.equals("rejected")) {
+          syncMessage(tr("Sync was cancelled on this device.", "أُلغيت المزامنة من هذا الجهاز."));
+        } else if (stage.equals("expired")) {
+          syncMessage(
+              tr(
+                  "The sync code expired. Show a fresh QR code and try again.",
+                  "انتهت صلاحية كود المزامنة. اعرض رمز QR جديدًا وحاول مرة أخرى."));
+        }
+      }
+    };
+  }
+
+  private void showSyncQr() {
+    String ip = localIpAddress();
+    if (ip.isEmpty()) {
+      syncMessage(
+          tr(
+              "This device is not connected to a Wi-Fi network. Connect the TV and the phone"
+                  + " to the same Wi-Fi, then try again.",
+              "هذا الجهاز غير متصل بشبكة واي فاي. وصّل الشاشة والموبايل على نفس الواي فاي ثم"
+                  + " حاول مرة أخرى."));
+      return;
+    }
+    syncCancelled = false;
+    if (syncEngine == null) syncEngine = new SyncEngine();
+    SyncPairing.Session session = SyncPairing.Session.create(System.currentTimeMillis());
+    int port;
+    try {
+      port = syncEngine.startServer(session, syncListener());
+    } catch (Exception e) {
+      syncMessage(
+          tr(
+              "Could not start the local sync server on this device.",
+              "تعذر بدء خادم المزامنة المحلي على هذا الجهاز."));
+      return;
+    }
+    String qrText;
+    android.graphics.Bitmap bitmap;
+    try {
+      qrText =
+          SyncPairing.encode(ip, port, session.token, syncDeviceName(), session.expiresAt);
+      com.google.zxing.common.BitMatrix matrix =
+          new com.google.zxing.qrcode.QRCodeWriter()
+              .encode(qrText, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640);
+      bitmap =
+          android.graphics.Bitmap.createBitmap(640, 640, android.graphics.Bitmap.Config.RGB_565);
+      for (int y = 0; y < 640; y++)
+        for (int x = 0; x < 640; x++)
+          bitmap.setPixel(x, y, matrix.get(x, y) ? Color.BLACK : Color.WHITE);
+    } catch (Exception e) {
+      syncEngine.stop();
+      syncMessage(tr("Could not create the sync QR code.", "تعذر إنشاء رمز QR للمزامنة."));
+      return;
+    }
+    LinearLayout layout = new LinearLayout(this);
+    layout.setOrientation(LinearLayout.VERTICAL);
+    layout.setGravity(Gravity.CENTER_HORIZONTAL);
+    layout.setPadding(dp(24), dp(12), dp(24), dp(4));
+    TextView note = new TextView(this);
+    note.setText(
+        tr(
+            "On the phone: Settings → Sync with another device → Scan QR. Both devices must be"
+                + " on the same Wi-Fi. The code works once and expires in 5 minutes.",
+            "على الموبايل: الإعدادات ← المزامنة مع جهاز آخر ← مسح QR. لازم الجهازين يكونوا على"
+                + " نفس الواي فاي. الكود بيشتغل مرة واحدة وصلاحيته 5 دقائق."));
+    note.setTextSize(15);
+    layout.addView(note);
+    ImageView image = new ImageView(this);
+    image.setImageBitmap(bitmap);
+    image.setBackgroundColor(Color.WHITE);
+    image.setPadding(dp(10), dp(10), dp(10), dp(10));
+    int size = dp(syncIsTv() ? 300 : 260);
+    LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(size, size);
+    imageParams.topMargin = dp(12);
+    layout.addView(image, imageParams);
+    TextView manual = new TextView(this);
+    manual.setText(
+        tr(
+            "No camera? Enter manually on the phone:\nAddress "
+                + ip
+                + ":"
+                + port
+                + " · Code "
+                + session.code,
+            "مفيش كاميرا؟ أدخل يدويًا على الموبايل:\nالعنوان "
+                + ip
+                + ":"
+                + port
+                + " · الكود "
+                + session.code));
+    manual.setTextSize(15);
+    manual.setGravity(Gravity.CENTER);
+    layout.addView(manual);
+    syncStatusText = new TextView(this);
+    syncStatusText.setText(
+        tr("Waiting for the phone to scan…", "في انتظار مسح الموبايل للرمز…"));
+    syncStatusText.setTextSize(15);
+    syncStatusText.setGravity(Gravity.CENTER);
+    layout.addView(syncStatusText);
+    closeSyncDialog();
+    syncDialog =
+        new AlertDialog.Builder(this)
+            .setTitle(tr("Show QR for sync", "عرض QR للمزامنة"))
+            .setView(layout)
+            .setCancelable(false)
+            .setPositiveButton(tr("New code", "كود جديد"), (d, w) -> showSyncQr())
+            .setNegativeButton(
+                tr("Cancel", "إلغاء"),
+                (d, w) -> {
+                  syncCancelled = true;
+                  if (syncEngine != null) syncEngine.stop();
+                })
+            .show();
+  }
+
+  private void scanSyncQr() {
+    if (checkSelfPermission(android.Manifest.permission.CAMERA)
+        == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      startActivityForResult(new Intent(this, QrScanActivity.class), REQUEST_SYNC_SCAN);
+    } else {
+      requestPermissions(
+          new String[] {android.Manifest.permission.CAMERA}, REQUEST_SYNC_CAMERA);
+    }
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(requestCode, permissions, results);
+    if (requestCode != REQUEST_SYNC_CAMERA) return;
+    if (results.length > 0
+        && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      startActivityForResult(new Intent(this, QrScanActivity.class), REQUEST_SYNC_SCAN);
+    } else {
+      // Camera denied: manual address + code entry still pairs the devices.
+      manualSyncEntry();
+    }
+  }
+
+  private void manualSyncEntry() {
+    LinearLayout layout = new LinearLayout(this);
+    layout.setOrientation(LinearLayout.VERTICAL);
+    layout.setPadding(dp(24), dp(8), dp(24), 0);
+    TextView note = new TextView(this);
+    note.setText(
+        tr(
+            "Enter the address and code shown under the QR code on the TV. Both devices must"
+                + " be on the same Wi-Fi.",
+            "أدخل العنوان والكود الظاهرين تحت رمز QR على الشاشة. لازم الجهازين يكونوا على نفس"
+                + " الواي فاي."));
+    layout.addView(note);
+    EditText address = new EditText(this);
+    address.setHint(tr("Address, e.g. 192.168.1.20:54321", "العنوان، مثال 192.168.1.20:54321"));
+    address.setSingleLine(true);
+    layout.addView(address);
+    EditText code = new EditText(this);
+    code.setHint(tr("6-digit code", "الكود من 6 أرقام"));
+    code.setSingleLine(true);
+    code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+    layout.addView(code);
+    closeSyncDialog();
+    syncDialog =
+        new AlertDialog.Builder(this)
+            .setTitle(tr("Enter sync code manually", "إدخال كود المزامنة يدويًا"))
+            .setView(layout)
+            .setPositiveButton(
+                tr("Connect", "اتصال"),
+                (d, w) -> {
+                  String value = address.getText().toString().trim();
+                  String secret = code.getText().toString().trim();
+                  int colon = value.lastIndexOf(':');
+                  int port = -1;
+                  try {
+                    if (colon > 0) port = Integer.parseInt(value.substring(colon + 1).trim());
+                  } catch (Exception ignored) {
+                  }
+                  if (colon <= 0 || port < 1 || port > 65535 || secret.length() < 6) {
+                    syncMessage(
+                        tr(
+                            "Enter the address as shown on the TV, including the port, and the"
+                                + " 6-digit code.",
+                            "أدخل العنوان كما هو ظاهر على الشاشة شاملًا رقم المنفذ، والكود من 6"
+                                + " أرقام."));
+                    return;
+                  }
+                  try {
+                    startClientSync(
+                        new JSONObject()
+                            .put("host", value.substring(0, colon).trim())
+                            .put("port", port)
+                            .put("token", secret)
+                            .put("name", ""));
+                  } catch (Exception e) {
+                    syncMessage(tr("Could not start sync.", "تعذر بدء المزامنة."));
+                  }
+                })
+            .setNegativeButton(tr("Cancel", "إلغاء"), null)
+            .show();
+  }
+
+  private String syncErrorText(Exception e) {
+    if (syncCancelled) return tr("Sync cancelled.", "أُلغيت المزامنة.");
+    if (e instanceof SyncEngine.SyncException) {
+      String code = ((SyncEngine.SyncException) e).code;
+      if (code.equals("expired"))
+        return tr(
+            "The sync code expired. Show a fresh QR code on the TV and scan it again.",
+            "انتهت صلاحية كود المزامنة. اعرض رمز QR جديدًا على الشاشة وامسحه مرة أخرى.");
+      if (code.equals("unauthorized"))
+        return tr(
+            "The code was not accepted. Check the code shown on the TV and try again.",
+            "الكود غير مقبول. راجع الكود الظاهر على الشاشة وحاول مرة أخرى.");
+      if (code.equals("used"))
+        return tr(
+            "This sync code was already used. Show a fresh QR code on the TV.",
+            "كود المزامنة ده اتستخدم خلاص. اعرض رمز QR جديدًا على الشاشة.");
+      if (code.equals("rejected"))
+        return tr("Sync was cancelled on the other device.", "أُلغيت المزامنة من الجهاز الآخر.");
+      if (code.equals("version"))
+        return tr(
+            "The other device uses an incompatible app version. Update Sakan IPTV on both"
+                + " devices and try again.",
+            "الجهاز الآخر بيستخدم إصدار تطبيق غير متوافق. حدّث Sakan IPTV على الجهازين وحاول"
+                + " مرة أخرى.");
+    }
+    if (e instanceof ConnectException
+        || e instanceof SocketTimeoutException
+        || e instanceof UnknownHostException)
+      return tr(
+          "Could not reach the other device. Make sure both devices are on the same Wi-Fi and"
+              + " the QR code is still showing on the TV.",
+          "تعذر الوصول إلى الجهاز الآخر. تأكد أن الجهازين على نفس الواي فاي وأن رمز QR لسه"
+              + " ظاهر على الشاشة.");
+    return tr("Sync failed. Try again.", "فشلت المزامنة. حاول مرة أخرى.");
+  }
+
+  private void startClientSync(JSONObject pairing) {
+    syncCancelled = false;
+    if (syncEngine == null) syncEngine = new SyncEngine();
+    String host = pairing.optString("host");
+    int port = pairing.optInt("port");
+    String secret = pairing.optString("token");
+    showSyncProgress(
+        tr("Connecting to the other device…", "جارٍ الاتصال بالجهاز الآخر…"),
+        () -> {
+          syncCancelled = true;
+          if (syncEngine != null) syncEngine.cancelClient();
+        });
+    workers.submit(
+        () -> {
+          try {
+            JSONObject hello = syncEngine.hello(host, port, secret, syncDeviceName());
+            String peerName = hello.optString("name", tr("the other device", "الجهاز الآخر"));
+            JSONObject peerSummary = hello.optJSONObject("summary");
+            main.post(
+                () -> {
+                  if (destroyed || syncCancelled) return;
+                  closeSyncDialog();
+                  boolean tv = syncIsTv();
+                  syncDialog =
+                      new AlertDialog.Builder(this)
+                          .setTitle(
+                              tr(
+                                  "Connected to " + peerName,
+                                  "اتصلت بـ " + peerName))
+                          .setMessage(
+                              tr(
+                                  "Which way should the sync go?\n\n"
+                                      + peerName
+                                      + ": "
+                                      + syncSummaryText(peerSummary)
+                                      + "\n\nThe receiving device is asked to confirm before"
+                                      + " anything is replaced.",
+                                  "المزامنة تكون في أي اتجاه؟\n\n"
+                                      + peerName
+                                      + ": "
+                                      + syncSummaryText(peerSummary)
+                                      + "\n\nالجهاز المستقبِل هيتطلب منه تأكيد قبل ما أي حاجة"
+                                      + " تتستبدل."))
+                          .setCancelable(false)
+                          .setPositiveButton(
+                              tr(
+                                  "From " + syncKindLabel(tv) + " to " + syncKindLabel(!tv),
+                                  "من " + syncKindLabel(tv) + " إلى " + syncKindLabel(!tv)),
+                              (d, w) -> clientPush(host, port, secret, peerName))
+                          .setNegativeButton(
+                              tr(
+                                  "From " + syncKindLabel(!tv) + " to " + syncKindLabel(tv),
+                                  "من " + syncKindLabel(!tv) + " إلى " + syncKindLabel(tv)),
+                              (d, w) -> clientPull(host, port, secret, peerName))
+                          .setNeutralButton(tr("Cancel", "إلغاء"), null)
+                          .show();
+                });
+          } catch (Exception e) {
+            if (!syncCancelled) syncMessage(syncErrorText(e));
+            else closeSyncDialog();
+          }
+        });
+  }
+
+  private void clientPush(String host, int port, String secret, String peerName) {
+    syncCancelled = false;
+    showSyncProgress(
+        tr(
+            "Waiting for confirmation on " + peerName + "…",
+            "في انتظار التأكيد على " + peerName + "…"),
+        () -> {
+          syncCancelled = true;
+          if (syncEngine != null) syncEngine.cancelClient();
+        });
+    workers.submit(
+        () -> {
+          try {
+            JSONObject payload = backupPayload();
+            String envelope = BackupCrypto.encrypt(secret.toCharArray(), payload.toString());
+            syncEngine.push(
+                host, port, secret, syncDeviceName(), envelope, SyncPairing.summary(payload));
+            syncMessage(
+                tr(
+                    "Sync complete. " + peerName + " now has this device's data.",
+                    "اكتملت المزامنة. بقى عند " + peerName + " بيانات هذا الجهاز."));
+          } catch (Exception e) {
+            if (!syncCancelled) syncMessage(syncErrorText(e));
+            else closeSyncDialog();
+          }
+        });
+  }
+
+  private void clientPull(String host, int port, String secret, String peerName) {
+    syncCancelled = false;
+    showSyncProgress(
+        tr(
+            "Waiting for confirmation on " + peerName + "…",
+            "في انتظار التأكيد على " + peerName + "…"),
+        () -> {
+          syncCancelled = true;
+          if (syncEngine != null) syncEngine.cancelClient();
+        });
+    workers.submit(
+        () -> {
+          try {
+            JSONObject response = syncEngine.pull(host, port, secret, syncDeviceName());
+            JSONObject payload =
+                new JSONObject(
+                    BackupCrypto.decrypt(secret.toCharArray(), response.optString("envelope")));
+            if (!"sakan-backup-payload".equals(payload.optString("format"))
+                || payload.optInt("version", 0) != 1)
+              throw new SyncEngine.SyncException("version");
+            JSONObject summary = SyncPairing.summary(payload);
+            boolean ok =
+                confirmSyncDialog(
+                    tr("Replace this device's data?", "استبدال بيانات هذا الجهاز؟"),
+                    tr(
+                        peerName
+                            + " sent its data.\n"
+                            + syncSummaryText(summary)
+                            + "\n\nThis replaces the accounts, favorites, history and settings"
+                            + " currently on this device.",
+                        peerName
+                            + " بعت بياناته.\n"
+                            + syncSummaryText(summary)
+                            + "\n\nده هيستبدل الحسابات والمفضلة وآخر المشاهدات والإعدادات الموجودة"
+                            + " حاليًا على هذا الجهاز."),
+                    tr("Replace and sync", "استبدال ومزامنة"));
+            if (!ok) {
+              syncMessage(tr("Sync cancelled. Nothing changed.", "أُلغيت المزامنة. لم يتغير شيء."));
+              return;
+            }
+            CountDownLatch latch = new CountDownLatch(1);
+            Exception[] failure = {null};
+            main.post(
+                () -> {
+                  try {
+                    restoreBackup(payload);
+                  } catch (Exception e) {
+                    failure[0] = e;
+                  } finally {
+                    latch.countDown();
+                  }
+                });
+            latch.await(60, TimeUnit.SECONDS);
+            if (failure[0] != null) throw failure[0];
+            syncMessage(
+                tr(
+                    "Sync complete. Accounts, favorites, history and settings are up to date.",
+                    "اكتملت المزامنة. الحسابات والمفضلة وآخر المشاهدات والإعدادات محدّثة."));
+          } catch (Exception e) {
+            if (!syncCancelled) syncMessage(syncErrorText(e));
+            else closeSyncDialog();
+          }
+        });
+  }
+
   private void promptBackup(boolean export) {
     LinearLayout layout = new LinearLayout(this);
     layout.setOrientation(LinearLayout.VERTICAL);
@@ -4575,6 +5229,31 @@ public class MainActivity extends Activity {
   @Override
   protected void onActivityResult(int requestCode, int resultCode, Intent data) {
     super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode == REQUEST_SYNC_SCAN) {
+      if (resultCode == RESULT_OK && data != null) {
+        if (data.getBooleanExtra(QrScanActivity.EXTRA_MANUAL, false)) {
+          manualSyncEntry();
+          return;
+        }
+        JSONObject pairing = SyncPairing.parse(data.getStringExtra(QrScanActivity.EXTRA_QR));
+        if (pairing != null) {
+          if (SyncPairing.expired(pairing, System.currentTimeMillis()))
+            syncMessage(
+                tr(
+                    "This QR code has expired. Show a fresh one on the other device and scan"
+                        + " again.",
+                    "انتهت صلاحية رمز QR. اعرض رمزًا جديدًا على الجهاز الآخر وامسحه مرة أخرى."));
+          else startClientSync(pairing);
+          return;
+        }
+      }
+      if (resultCode == RESULT_OK)
+        syncMessage(
+            tr(
+                "That was not a Sakan IPTV sync QR code.",
+                "هذا ليس رمز QR للمزامنة من Sakan IPTV."));
+      return;
+    }
     boolean export = requestCode == REQUEST_EXPORT_BACKUP;
     if (!export && requestCode != REQUEST_IMPORT_BACKUP) return;
     char[] passphrase = pendingBackupPassphrase;
@@ -5448,6 +6127,7 @@ public class MainActivity extends Activity {
       pendingBackupPassphrase = null;
     }
     if (updates != null) updates.close();
+    if (syncEngine != null) syncEngine.stop();
     remember();
     destroyed = true;
     accountGeneration++;

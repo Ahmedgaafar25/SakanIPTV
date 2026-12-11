@@ -360,6 +360,10 @@
     عادي: "Normal",
     كبير: "Large",
     "كبير جدًا": "Extra large",
+    "المزامنة مع جهاز آخر": "Sync with another device",
+    "زامن الحسابات والمفضلة وآخر المشاهدات والإعدادات بين الموبايل والشاشة على نفس الواي فاي برمز QR، من غير سحابة. على الشاشة اعرض الرمز، وعلى الموبايل امسحه، وبعدين اختر اتجاه المزامنة.": "Sync accounts, favorites, history and settings between phone and TV on the same Wi-Fi with a QR code, no cloud. Show the code on the TV, scan it on the phone, then choose the sync direction.",
+    "عرض QR للمزامنة": "Show QR for sync",
+    "مسح QR": "Scan QR",
     "النسخة الاحتياطية": "Backup",
     "احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.":
       "Save accounts, favorites and settings in a passphrase-encrypted file, or restore them on another device. Importing replaces current data.",
