@@ -23,6 +23,8 @@ public final class Provider {
     public int episodeNumber = 0;
     public String seriesNumbers = "";
     public String year = "", genre = "", cast = "", director = "", duration = "", parent = "";
+    /** Extra categories this item belongs to (Xtream category_ids), beyond {@link #category}. */
+    public final List<String> categories = new ArrayList<>();
 
     JSONObject json(String kind, boolean favorite) throws Exception {
       return new JSONObject()
@@ -30,6 +32,7 @@ public final class Provider {
           .put("uid", (folder ? "folder:" : "item:") + id)
           .put("name", name)
           .put("category", category)
+          .put("categories", new JSONArray(categories))
           .put("cover", cover)
           .put("rating", rating)
           .put("plot", plot)
@@ -558,7 +561,7 @@ public final class Provider {
         JSONObject j = arr.optJSONObject(i);
         if (j != null)
           result.put(
-              j.optString(macMode ? "id" : "category_id"),
+              j.optString(macMode ? "id" : "category_id").trim(),
               j.optString(macMode ? "title" : "category_name"));
       }
     }
@@ -654,11 +657,19 @@ public final class Provider {
   }
 
   static Item macItem(JSONObject j, String category, boolean folder) {
+    // Portals spell the row's category differently (category_id, genre_id,
+    // category) and some omit it; falling back to the requested "*" made
+    // every such row count under "all" and its real category show 0.
+    String own =
+        value(
+            j,
+            "category_id",
+            value(j, "genre_id", value(j, "category", "")));
     Item item =
         new Item(
             value(j, "id", value(j, "movie_id", "")),
             value(j, "name", value(j, "title", value(j, "old_name", ""))),
-            value(j, "category_id", category),
+            !own.isEmpty() ? own : (category == null || category.equals("*") ? "" : category),
             j.optString("cmd", ""),
             "",
             folder);
@@ -669,7 +680,39 @@ public final class Provider {
     item.rating = value(j, "rating_imdb", value(j, "rating", ""));
     item.censored = j.optInt("censored", 0) == 1;
     item.seriesNumbers = joinNumbers(seriesNumbers(j));
+    addCategoryIds(item, j);
     return item;
+  }
+
+  /** Multi-category membership (Xtream/Stalker category_ids array), trimmed/deduped. */
+  static void addCategoryIds(Item item, JSONObject j) {
+    JSONArray arr = j.optJSONArray("category_ids");
+    if (arr == null) return;
+    for (int i = 0; i < arr.length(); i++) {
+      String id = arr.optString(i, "").trim();
+      if (!id.isEmpty() && !id.equals("*") && !id.equals(item.category)
+          && !item.categories.contains(id)) item.categories.add(id);
+    }
+  }
+
+  /**
+   * Whether the catalogue list built on this thread ended partial (MAC
+   * deadline, 429, skipped pages, page cap). Partial lists are still shown,
+   * but the UI must not treat missing categories as known-empty (count 0).
+   */
+  private static final ThreadLocal<Boolean> MAC_PARTIAL = new ThreadLocal<>();
+
+  static void markMacPartial() {
+    MAC_PARTIAL.set(Boolean.TRUE);
+  }
+
+  static void clearMacPartial() {
+    MAC_PARTIAL.remove();
+  }
+
+  /** Completeness of the most recent {@link #items} call on this thread. */
+  public boolean itemsComplete() {
+    return !Boolean.TRUE.equals(MAC_PARTIAL.get());
   }
 
   /** Receives catalogue items in portal order as pages land (MAC streaming). */
@@ -682,6 +725,7 @@ public final class Provider {
   }
 
   public List<Item> items(String kind, String category, BatchSink sink) throws Exception {
+    clearMacPartial();
     List<Item> list = new ArrayList<>();
     if (m3uMode) {
       for (M3uPlaylist.Entry entry : loadPlaylist().entries(kind, category)) {
@@ -712,7 +756,7 @@ public final class Provider {
             new Item(
                 j.optString(kind.equals("series") ? "series_id" : "stream_id"),
                 j.optString("name"),
-                j.optString("category_id"),
+                j.optString("category_id").trim(),
                 "",
                 j.optString("container_extension", kind.equals("live") ? "ts" : "mp4"),
                 kind.equals("series"));
@@ -729,6 +773,7 @@ public final class Provider {
         item.censored = j.optInt("is_adult", 0) == 1;
         item.year = j.optString("year", j.optString("releaseDate", ""));
         item.genre = j.optString("genre", "");
+        addCategoryIds(item, j);
         list.add(item);
       }
       return list;
@@ -740,7 +785,7 @@ public final class Provider {
       if (arr == null) throw new Exception("البوابة لم ترجع قنوات");
       for (int i = 0; i < arr.length(); i++) {
         JSONObject j = arr.getJSONObject(i);
-        String cat = j.optString("tv_genre_id");
+        String cat = j.optString("tv_genre_id").trim();
         if (category.equals("*") || category.equals(cat)) {
           Item item =
               new Item(j.optString("id"), j.optString("name"), cat, j.optString("cmd"), "", false);
@@ -833,6 +878,7 @@ public final class Provider {
           if (sink != null && !fresh.isEmpty()) sink.accept(fresh);
         };
     emit.accept(first.rows);
+    if (first.totalPages > MAC_MAX_PAGES) markMacPartial();
     int total = Math.min(first.totalPages, MAC_MAX_PAGES);
     if (total <= 1) return all;
     long deadline = System.currentTimeMillis() + deadlineMs;
@@ -847,15 +893,22 @@ public final class Provider {
       Exception lastFailure = null;
       for (Map.Entry<Integer, Future<MacPage>> entry : futures.entrySet()) {
         long remaining = deadline - System.currentTimeMillis();
-        if (remaining <= 0) break; // partial results beat endless loading
+        if (remaining <= 0) {
+          markMacPartial();
+          break; // partial results beat endless loading
+        }
         MacPage page;
         try {
           page = entry.getValue().get(remaining, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
+          markMacPartial();
           break;
         } catch (ExecutionException e) {
           Throwable cause = e.getCause() == null ? e : e.getCause();
-          if (cause instanceof HttpFailure && ((HttpFailure) cause).status == 429) break;
+          if (cause instanceof HttpFailure && ((HttpFailure) cause).status == 429) {
+            markMacPartial();
+            break;
+          }
           failures++;
           lastFailure = cause instanceof Exception ? (Exception) cause : new Exception(cause);
           continue;
@@ -869,9 +922,11 @@ public final class Provider {
         emit.accept(page.rows);
         if (all.size() == before && entry.getKey() > 8) {
           // Portal repeats the same page regardless of p: stop trusting totals.
+          markMacPartial();
           break;
         }
       }
+      if (failures > 0) markMacPartial();
       if (failures > Math.max(2, (total - 1) / 2) && all.size() <= first.rows.size())
         throw lastFailure == null ? new Exception("تعذر تحميل القائمة من البوابة") : lastFailure;
       return all;
@@ -979,6 +1034,7 @@ public final class Provider {
             if (sink != null && !fresh.isEmpty()) sink.accept(fresh);
             if (fresh.size() < (batchEnd - from + 1) * pageSize) break;
             next = batchEnd + 1;
+            if (next > MAC_MAX_PAGES) markMacPartial();
           }
           return all;
         }
@@ -1312,6 +1368,7 @@ public final class Provider {
     i.season = j.optInt("season", 0);
     i.episodeNumber = j.optInt("episodeNumber", 0);
     i.seriesNumbers = j.optString("seriesNumbers", "");
+    addCategoryIds(i, j);
     if (i.season <= 0) {
       java.util.regex.Matcher m = java.util.regex.Pattern.compile("^S(\\d+)\\s*·").matcher(i.name);
       if (m.find()) i.season = Integer.parseInt(m.group(1));
