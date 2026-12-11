@@ -271,6 +271,18 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.2 — MAC expiry datetime parsing
+
+- Real-portal diagnostics showed `expire_billing_date` as a 19-character
+  `yyyy-MM-dd HH:mm:ss` string that strict date parsing still rejected
+  (a component out of strict range), while `tariff_expired_date` was
+  null, so Home showed no expiry. Expiry datetimes are now parsed by
+  components with tolerant normalisation: `T` separator, missing
+  seconds, swapped month/day, end-of-day `24:00:00`, Arabic-Indic
+  digits and non-breaking-space separators. Impossible dates
+  (Feb 30, month 13 with day 40, all-zero) still stay unknown.
+  Diagnostics now report `parsed=2027-01-27` for that portal shape.
+
 ## Version 1.18.1 — QR screen stays open, MAC expiry reaches Home
 
 - TV sync settings show only **Show QR for sync** (TVs have no camera);
