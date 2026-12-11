@@ -288,6 +288,15 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   catalogue appends, count updates, history/poster backfill), with the
   focused/selected category kept. Scrolling into view happens only on
   explicit remote navigation.
+- Category long-press sheet gained «تحديد متعدد / Select multiple»:
+  multi-select mode in the Live/Movies/Series sidebar with checkmarks
+  (starting category pre-selected, pseudo-rows excluded), a bulk bar with
+  the selected count and Select all, and bulk actions applied atomically
+  to all selected — Hide (with confirmation), Lock with PIN, Remove PIN
+  lock, and Move to top (relative order preserved) — via the existing
+  hidden/locked/order storage and PIN rules. Back or Cancel exits without
+  changes. Hidden categories are shown again from Show / hide in Settings
+  as before.
 
 ## Version 1.17.1 — Back returns to the same category
 

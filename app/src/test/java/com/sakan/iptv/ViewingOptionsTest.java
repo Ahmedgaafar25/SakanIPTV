@@ -103,6 +103,20 @@ public class ViewingOptionsTest {
   }
 
   @Test
+  public void bulkMoveToTopPreservesRelativeOrder() {
+    CatalogLayout l = new CatalogLayout("{}");
+    List<String> cats = Arrays.asList("a", "b", "c", "d", "e");
+    // Selection order is c then e in the list, regardless of tap order.
+    l.moveAllToTop(true, Arrays.asList("e", "c"), cats);
+    assertEquals(Arrays.asList("c", "e", "a", "b", "d"), l.ordered(true, cats));
+    CatalogLayout restored = new CatalogLayout(l.toString());
+    assertEquals(Arrays.asList("c", "e", "a", "b", "d"), restored.ordered(true, cats));
+    // Already at top / unknown ids are harmless.
+    l.moveAllToTop(true, Arrays.asList("c", "missing"), cats);
+    assertEquals(Arrays.asList("c", "e", "a", "b", "d"), l.ordered(true, cats));
+  }
+
+  @Test
   public void damagedSettingsAndDuplicateIdsDoNotLoseNewProviderItems() {
     CatalogLayout damaged = new CatalogLayout("not json");
     assertEquals(Arrays.asList("a", "b"), damaged.ordered(true, Arrays.asList("a", "b")));

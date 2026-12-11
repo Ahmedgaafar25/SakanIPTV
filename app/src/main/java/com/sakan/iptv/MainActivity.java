@@ -705,6 +705,31 @@ public class MainActivity extends Activity {
           }
           break;
         }
+      case "categoryBulk":
+        {
+          String kind = data.optString("kind");
+          String bulkAction = data.optString("action");
+          List<String> selected = new ArrayList<>();
+          JSONArray rows = data.optJSONArray("categories");
+          if (rows != null)
+            for (int i = 0; i < rows.length(); i++) {
+              String id = rows.optString(i);
+              if (!id.isEmpty() && !id.equals("*") && !selected.contains(id)) selected.add(id);
+            }
+          List<String> visible = new ArrayList<>();
+          JSONArray visibleRows = data.optJSONArray("visible");
+          if (visibleRows != null)
+            for (int i = 0; i < visibleRows.length(); i++) {
+              String id = visibleRows.optString(i);
+              if (!id.isEmpty() && !id.equals("*") && !visible.contains(id)) visible.add(id);
+            }
+          if (account != null
+              && Arrays.asList("live", "vod", "series").contains(kind)
+              && !selected.isEmpty()
+              && Arrays.asList("hide", "lock", "unlock", "top").contains(bulkAction))
+            bulkCategoryLayout(kind, bulkAction, selected, visible);
+          break;
+        }
       case "organize":
         {
           String organizeKind = data.optString("kind", "live");
@@ -1331,6 +1356,17 @@ public class MainActivity extends Activity {
                           0)
                       .show();
                 }));
+    labels.add(tr("Select multiple", "تحديد متعدد"));
+    icons.add("☑");
+    actions.add(
+        () -> {
+          try {
+            emit(
+                "categorySelectMode",
+                new JSONObject().put("kind", kind).put("category", category));
+          } catch (Exception ignored) {
+          }
+        });
     labels.add(tr("Show / hide categories", "إظهار وإخفاء الباقات"));
     icons.add("⚙");
     actions.add(() -> organizeMenu(kind));
@@ -1393,6 +1429,78 @@ public class MainActivity extends Activity {
     emitCategoryFocus(kind, focus);
     saveLayout(kind, value);
     Toast.makeText(this, message, 0).show();
+  }
+
+  /** Applies one bulk action to many categories atomically. */
+  private void bulkCategoryLayout(
+      String kind, String action, List<String> selected, List<String> visible) {
+    if ((action.equals("hide") || action.equals("top")) && parental.manages()) {
+      parental.require(() -> bulkCategoryLayout(kind, action, selected, visible));
+      return;
+    }
+    int count = selected.size();
+    switch (action) {
+      case "hide":
+        {
+          CatalogLayout value = layout(kind);
+          value.hideAll(true, selected);
+          String focus = "";
+          for (String id : visible)
+            if (!selected.contains(id)) {
+              focus = id;
+              break;
+            }
+          emitCategoryFocus(kind, focus);
+          saveLayout(kind, value);
+          Toast.makeText(
+                  this,
+                  tr(
+                      count + " categories hidden. Restore them from Show / hide in Settings.",
+                      "تم إخفاء " + count + " قسم. يمكنك إظهارها من إظهار وإخفاء في الإعدادات."),
+                  0)
+              .show();
+          break;
+        }
+      case "top":
+        {
+          CatalogLayout value = layout(kind);
+          value.moveAllToTop(true, selected, visible);
+          emitCategoryFocus(kind, selected.get(0));
+          saveLayout(kind, value);
+          Toast.makeText(
+                  this,
+                  tr(
+                      count + " categories moved to the top.",
+                      "تم نقل " + count + " قسم للبداية."),
+                  0)
+              .show();
+          break;
+        }
+      default:
+        {
+          boolean lock = action.equals("lock");
+          parental.setCategories(
+              accountKey(),
+              kind,
+              selected,
+              lock,
+              () -> {
+                emitCategoryFocus(kind, selected.get(0));
+                Toast.makeText(
+                        this,
+                        lock
+                            ? tr(
+                                count + " categories locked. Opening them asks for the PIN.",
+                                "تم قفل " + count + " قسم. فتحها سيطلب الرقم السري.")
+                            : tr(
+                                "PIN lock removed from " + count + " categories.",
+                                "تم إلغاء قفل الرمز عن " + count + " قسم."),
+                        0)
+                    .show();
+              });
+          break;
+        }
+    }
   }
 
   /**

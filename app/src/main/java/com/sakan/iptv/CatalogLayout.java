@@ -106,6 +106,20 @@ final class CatalogLayout {
     put(orderKey(categories), current);
   }
 
+  /** Moves every supplied id to the top, preserving their relative order. */
+  void moveAllToTop(boolean categories, Collection<String> ids, Collection<String> available) {
+    List<String> current = ordered(categories, available);
+    List<String> moved = new ArrayList<>();
+    for (String id : current) if (ids.contains(id)) moved.add(id);
+    if (moved.isEmpty()) return;
+    current.removeAll(moved);
+    current.addAll(0, moved);
+    List<String> missing = values(orderKey(categories));
+    missing.removeAll(current);
+    current.addAll(missing);
+    put(orderKey(categories), current);
+  }
+
   void reset(boolean categories) {
     data.remove(orderKey(categories));
     data.remove(hiddenKey(categories));

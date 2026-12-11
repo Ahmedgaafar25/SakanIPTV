@@ -118,6 +118,7 @@ const state = {
   pendingAt: {},
   pendingCategoryFocus: null,
   episodeReturn: null,
+  categorySelect: null,
   pendingItemFocus: null,
   limit: 72,
   modal: null,
@@ -283,6 +284,7 @@ function openPage(page, refresh = false, focusFirstCategory = true) {
   state.episodeParentId = "";
   state.limit = 72;
   state.episodeReturn = null;
+  state.categorySelect = null;
   state.pendingItemFocus = null;
   state.pendingCategoryFocus =
     focusFirstCategory && ["live", "vod", "series"].includes(page)
@@ -416,6 +418,132 @@ function categoryLockHTML(c) {
         '">🔒</span>'
     : "";
 }
+function categorySelectMode() {
+  return state.categorySelect && state.categorySelect.kind === state.page
+    ? state.categorySelect
+    : null;
+}
+function categoryCheckHTML(id) {
+  const mode = categorySelectMode();
+  if (!mode || id === "*") return "";
+  const on = mode.selected.includes(id);
+  return (
+    '<span class="cat-check ' +
+    (on ? "on" : "") +
+    '" aria-hidden="true">' +
+    (on ? "✓" : "") +
+    "</span>"
+  );
+}
+function categoryChipClass(id, active) {
+  const mode = categorySelectMode();
+  return (
+    "chip " +
+    (active ? "active " : "") +
+    (mode && mode.selected.includes(id) ? "cat-selected" : "")
+  );
+}
+function categorySelectBarHTML() {
+  const mode = categorySelectMode();
+  if (!mode) return "";
+  const ar = state.language === "ar",
+    n = mode.selected.length,
+    dis = n ? "" : " disabled";
+  const btn = (action, label, extra) =>
+    '<button type="button" class="bulk-action" data-bulk-action="' +
+    action +
+    '"' +
+    (extra || "") +
+    ">" +
+    label +
+    "</button>";
+  return (
+    '<div class="category-select-bar" role="toolbar" aria-label="' +
+    (ar ? "تحديد الأقسام" : "Select categories") +
+    '"><span class="bulk-count">' +
+    (ar ? "تم تحديد " + n : n + " selected") +
+    "</span>" +
+    btn("all", ar ? "تحديد الكل" : "Select all") +
+    btn("hide", ar ? "إخفاء" : "Hide", dis) +
+    btn("lock", ar ? "قفل برمز" : "Lock with PIN", dis) +
+    btn("unlock", ar ? "إلغاء القفل" : "Remove PIN lock", dis) +
+    btn("top", ar ? "نقل للبداية" : "Move to top", dis) +
+    btn("cancel", ar ? "إلغاء" : "Cancel") +
+    "</div>"
+  );
+}
+function exitCategorySelect(focusCategory) {
+  const mode = state.categorySelect;
+  state.categorySelect = null;
+  render();
+  if (mode && focusCategory) {
+    state.pendingCategoryFocus = {
+      kind: mode.kind,
+      category: focusCategory,
+      initial: false,
+    };
+    if (!applyPendingCategoryFocus()) {
+      const target = [...document.querySelectorAll("[data-category]")].find(
+        (b) => b.dataset.category === focusCategory,
+      );
+      target?.focus({ preventScroll: true });
+      state.pendingCategoryFocus = null;
+    }
+  }
+}
+function bulkCategoryAction(action) {
+  const mode = categorySelectMode();
+  if (!mode) return;
+  const ar = state.language === "ar";
+  if (action === "cancel") {
+    exitCategorySelect(mode.selected[0]);
+    return;
+  }
+  if (action === "all") {
+    mode.selected = (state.categories[state.page] || [])
+      .map((c) => c.id)
+      .filter((id) => id !== "*");
+    render();
+    document.querySelector('[data-bulk-action="all"]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (!mode.selected.length) return;
+  const dispatch = () => {
+    const selected = mode.selected.slice();
+    call("categoryBulk", {
+      kind: mode.kind,
+      action,
+      categories: selected,
+      visible: (state.categories[state.page] || [])
+        .map((c) => c.id)
+        .filter((id) => id !== "*"),
+    });
+    exitCategorySelect(selected[0]);
+  };
+  if (action === "hide") {
+    showModal(
+      "bulk-hide",
+      "<h2>" +
+        (ar ? "إخفاء الأقسام المحددة؟" : "Hide selected categories?") +
+        "</h2><p>" +
+        (ar
+          ? "سيتم إخفاء " + mode.selected.length + " قسم. يمكنك إظهارها مجددًا من الإعدادات ← إظهار وإخفاء الباقات والقنوات."
+          : mode.selected.length + " categories will be hidden. Restore them through Settings > Show / hide categories and channels.") +
+        '</p><div class="form-actions"><button class="primary" id="confirmBulkHide">' +
+        (ar ? "إخفاء" : "Hide") +
+        '</button><button class="secondary" id="cancelBulkHide">' +
+        (ar ? "إلغاء" : "Cancel") +
+        "</button></div>",
+    );
+    $("#confirmBulkHide").onclick = () => {
+      closeModal();
+      dispatch();
+    };
+    $("#cancelBulkHide").onclick = closeModal;
+    return;
+  }
+  dispatch();
+}
 function liveBrowserHTML() {
   const all = library("live"),
     categories = state.categories.live || [{ id: "*", name: "كل التصنيفات" }],
@@ -526,13 +654,16 @@ function liveBrowserHTML() {
       .filter((c) => c.id !== "*")
       .map(
         (c) =>
-          '<button class="chip ' +
-          (state.liveFilter === "all" && c.id === state.category
-            ? "active"
-            : "") +
+          '<button class="' +
+          categoryChipClass(
+            c.id,
+            state.liveFilter === "all" && c.id === state.category,
+          ) +
           '" data-category="' +
           esc(c.id) +
-          '"><span ' +
+          '">' +
+          categoryCheckHTML(c.id) +
+          '<span ' +
           (c.id === "*" ? "" : "data-provider") +
           ">" +
           esc(c.name) +
@@ -554,7 +685,8 @@ function liveBrowserHTML() {
     (!state.previewUid ? "disabled" : "") +
     ">ملء الشاشة</button><h2 data-provider>" +
     esc(state.previewName) +
-    "</h2><p>اضغط القناة مرة أخرى أو اضغط المعاينة لملء الشاشة.</p></aside></div>"
+    "</h2><p>اضغط القناة مرة أخرى أو اضغط المعاينة لملء الشاشة.</p></aside></div>" +
+    categorySelectBarHTML()
   );
 }
 function watchEntry(item, kind) {
@@ -1087,11 +1219,13 @@ function catalogHTML() {
         .filter((c) => c.id !== "*")
         .map(
           (c) =>
-            '<button class="chip ' +
-            (c.id === state.category ? "active" : "") +
+            '<button class="' +
+            categoryChipClass(c.id, c.id === state.category) +
             '" data-category="' +
             esc(c.id) +
-            '"><span ' +
+            '">' +
+            categoryCheckHTML(c.id) +
+            '<span ' +
             (c.id === "*" ? "" : "data-provider") +
             ">" +
             esc(c.name) +
@@ -1140,7 +1274,7 @@ function catalogHTML() {
     "</div>";
   if (items.length > state.limit)
     html += '<button class="secondary more" id="loadMore">عرض المزيد</button>';
-  return html;
+  return html + categorySelectBarHTML();
 }
 function layoutCatalog() {
   if (!["vod", "series"].includes(state.page)) return;
@@ -1554,12 +1688,27 @@ function wireContent() {
       (b) =>
         (b.onclick = () => toggleFavorite(b.dataset.kind, b.dataset.favorite)),
     );
+  document.querySelectorAll("[data-bulk-action]").forEach(
+    (b) => (b.onclick = () => bulkCategoryAction(b.dataset.bulkAction)),
+  );
   document.querySelectorAll("[data-category]").forEach((b) => {
-    b.onclick = () => selectCategory(b.dataset.category);
+    b.onclick = () => {
+      const mode = categorySelectMode();
+      if (mode) {
+        if (b.dataset.category === "*") return;
+        const at = mode.selected.indexOf(b.dataset.category);
+        if (at >= 0) mode.selected.splice(at, 1);
+        else mode.selected.push(b.dataset.category);
+        render();
+        return;
+      }
+      selectCategory(b.dataset.category);
+    };
     // Real categories get long-press options (hide / move / PIN lock).
     // Pseudo-rows (All / Favorites / Recently watched) keep short-press only.
     if (b.dataset.category !== "*")
       attachLongPress(b, () => {
+        if (categorySelectMode()) return;
         const categories = (state.categories[state.page] || []).filter(
           (c) => c.id !== "*",
         );
@@ -2415,6 +2564,15 @@ window.NativeEvents = function (raw) {
     if (["live", "vod", "series"].includes(state.page))
       requestLibrary(state.page);
     render();
+  } else if (type === "categorySelectMode") {
+    if (d.kind === state.page && d.category && d.category !== "*") {
+      state.categorySelect = { kind: d.kind, selected: [d.category] };
+      render();
+      const target = [...document.querySelectorAll("[data-category]")].find(
+        (b) => b.dataset.category === d.category,
+      );
+      target?.focus({ preventScroll: true });
+    }
   } else if (type === "categoryFocus") {
     // After hide/move/lock from the category options sheet, land back on the
     // moved category (or the next visible one after a hide).
@@ -2648,6 +2806,10 @@ window.onNativeBack = function () {
   }
   if (state.modal) {
     closeModal();
+    return true;
+  }
+  if (categorySelectMode()) {
+    exitCategorySelect(state.categorySelect.selected[0]);
     return true;
   }
   if (state.page !== "home") {

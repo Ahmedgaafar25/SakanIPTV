@@ -265,6 +265,46 @@ final class ParentalControls {
     done.run();
   }
 
+  /**
+   * Locks or unlocks many categories at once. Same rules as toggleCategory:
+   * creates the PIN first when locking without one, requires it when the
+   * session is locked, and re-locks the session after the change.
+   */
+  void setCategories(
+      String account, String kind, java.util.Collection<String> categories, boolean lock,
+      Runnable done) {
+    if (lock && !enabled()) {
+      create(
+          () -> {
+            applyCategories(account, kind, categories, true);
+            until = 0;
+            changed.run();
+            done.run();
+          });
+      return;
+    }
+    if (!unlocked()) {
+      require(() -> setCategories(account, kind, categories, lock, done));
+      return;
+    }
+    applyCategories(account, kind, categories, lock);
+    until = 0;
+    changed.run();
+    done.run();
+  }
+
+  private void applyCategories(
+      String account, String kind, java.util.Collection<String> categories, boolean lock) {
+    Set<String> stored =
+        new HashSet<>(prefs.getStringSet("categories", Collections.emptySet()));
+    for (String category : categories) {
+      String key = account + ":" + kind + ":" + category;
+      if (lock) stored.add(key);
+      else stored.remove(key);
+    }
+    prefs.edit().putStringSet("categories", stored).apply();
+  }
+
   private void setCategory(String account, String kind, String category, boolean lock) {
     Set<String> categories =
         new HashSet<>(prefs.getStringSet("categories", Collections.emptySet()));
