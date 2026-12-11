@@ -97,6 +97,12 @@ for (const language of ["en", "ar"]) {
     language + " refresh->recents, got " + d.activeElement.outerHTML.slice(0, 120),
   );
   const recent = d.activeElement;
+  // Entering recents lands on the FIRST card, not the nearest/second.
+  assert.equal(
+    recent,
+    d.querySelector(".home-recents-row .open-card"),
+    language + " refresh->first recent card",
+  );
   key(b, "ArrowDown");
   assert(d.activeElement.dataset.dashboardAction, language + " recents->shortcuts row");
   d.querySelector('[data-dashboard-action="guide"]').focus();
@@ -112,13 +118,17 @@ for (const language of ["en", "ar"]) {
   assert(d.activeElement.classList.contains("home-tile"), language + " refresh->tile");
   assert(recent !== d.activeElement);
 
-  // Nearest card by horizontal centre from the third refresh pill.
+  // Even from the third refresh pill, recents entry is the first card.
   layout(d);
   d.querySelector('[data-refresh-kind="series"]').focus();
   key(b, "ArrowDown");
   assert(d.activeElement.closest(".home-recents-row"), language + " series refresh->recents");
   const cards = [...d.querySelectorAll(".home-recents-row .open-card")];
-  assert(cards.indexOf(d.activeElement) >= 2, language + " nearest card on the right side");
+  assert.equal(d.activeElement, cards[0], language + " first recent card from series refresh");
+  // Up into recents from the shortcuts row also lands on the first card.
+  d.querySelector('[data-dashboard-action="guide"]').focus();
+  key(b, "ArrowUp");
+  assert.equal(d.activeElement, cards[0], language + " guide->first recent card");
 
   // Background re-render keeps the same deterministic path.
   b.event("history", {
@@ -142,4 +152,10 @@ for (const language of ["en", "ar"]) {
   assert.deepEqual(b.errors, []);
   b.dom.window.close();
 }
-console.log("Home navigation checks passed: refresh->recents->guide and back, nearest card, re-render, empty recents, EN+AR");
+// Focus border must not be clipped by the recents scroll container:
+// inline padding exceeds the 3px outline + 2px offset on the first card.
+const css = fs.readFileSync("app/src/main/assets/app.css", "utf8");
+const rowRule = css.match(/\.home-recents-row \{([^}]*)\}/)[1];
+assert.ok(rowRule.includes("padding: 0.5rem 0.55rem 0.8rem"), "recents row padding clears focus outline");
+assert.ok(rowRule.includes("scroll-padding-inline: 0.55rem"), "recents scroll padding keeps border visible");
+console.log("Home navigation checks passed: refresh->first recent->guide and back, border padding, re-render, empty recents, EN+AR");
