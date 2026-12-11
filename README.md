@@ -271,6 +271,26 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.3 — Honest category counts
+
+- Sidebar counts no longer show a false 0 beside a category that has
+  content (e.g. a full movie grid labelled 0). Counts were tallied only
+  from the all-items library, which may still be streaming (MAC pages),
+  may have ended partial (portal deadline/429), or may be a stale
+  disk-cache snapshot, while the opened category loads separately.
+  Now: known counts appear as soon as items arrive and grow
+  progressively, an opened category contributes its own loaded length,
+  category ids are compared normalized (number vs string, stray
+  spaces) and multi-category items (`category_ids`) count in each of
+  their categories, and an unknown count shows "…" — 0 appears only
+  when the catalogue is complete (or that category loaded) and truly
+  empty. Live/Movies/Series, including All/Favorites, behave the same.
+- MAC rows whose category is spelled `genre_id`/`category` (or omitted)
+  no longer fall back to counting under "all"; partial MAC lists are
+  flagged through memory/disk cache and the UI, and the silent
+  background refresh of a disk-cached library is now pushed to the UI
+  instead of leaving the stale snapshot (and its counts) all session.
+
 ## Version 1.17.2 — Season dropdown
 
 - The episodes screen no longer stacks one pill per season (a 20-season
