@@ -186,12 +186,57 @@ public class SubscriptionExpiryTest {
             .put("expire_billing_date", "")
             .put("tariff_expired_date", "2027-01-27");
     java.util.List<String> shapes = SubscriptionExpiry.expiryFieldShapes(profile, utc);
-    assertEquals(2, shapes.size());
+    assertTrue(shapes.size() >= 2);
     String joined = String.join("\n", shapes);
     assertTrue(joined.contains("expire_billing_date: string len=0 shape= parsed=empty"));
     assertTrue(
         joined.contains(
             "tariff_expired_date: string len=10 shape=####-##-## parsed=2027-01-27"));
+    assertFalse(joined.contains("00:1A"));
+    assertFalse(joined.contains("971501234567"));
+  }
+
+  @Test
+  public void zeroDateExpireFallsThroughToPhoneAndTariffPlan() throws Exception {
+    long expected = 1801008000000L; // 2027-01-27 UTC
+    // 1.18.2 diagnostics: expire_billing_date len=19 unparsed (zero
+    // date), tariff_expired_date null. Real date stashed in phone.
+    JSONObject mainInfo =
+        new JSONObject()
+            .put("mac", "00:1A:79:00:00:00")
+            .put("phone", "2027-01-27");
+    assertEquals(expected, SubscriptionExpiry.parse(mainInfo, false, utc).at);
+    JSONObject profile =
+        new JSONObject()
+            .put("expire_billing_date", "0000-00-00 00:00:00")
+            .put("tariff_expired_date", JSONObject.NULL)
+            .put("comment", "Expires 2027-01-27");
+    assertEquals(expected, SubscriptionExpiry.parse(profile, false, utc).at);
+    // A real phone number is not an expiry.
+    assertEquals(
+        "unknown",
+        SubscriptionExpiry.parse(
+                new JSONObject().put("phone", "971501234567"), false, utc)
+            .status);
+    // Tariff plan record carrying the end date.
+    JSONObject plan =
+        new JSONObject()
+            .put("id", 5)
+            .put("name", "Year")
+            .put("end_date", "2027-01-27 00:00:00");
+    assertEquals(expected, SubscriptionExpiry.parseAny(plan, false, utc).at);
+    // Diagnostics v2 shows date/id values, never MAC or real phone.
+    JSONObject diag =
+        new JSONObject()
+            .put("mac", "00:1A:79:00:00:00")
+            .put("phone", "971501234567")
+            .put("expire_billing_date", "0000-00-00 00:00:00")
+            .put("tariff_plan_id", 5)
+            .put("created", "2026-01-27 10:00:00");
+    String joined = String.join("\n", SubscriptionExpiry.expiryFieldShapes(diag, utc));
+    assertTrue(joined.contains("value expire_billing_date = 0000-00-00 00:00:00"));
+    assertTrue(joined.contains("value tariff_plan_id = 5"));
+    assertTrue(joined.contains("value created = 2026-01-27 10:00:00"));
     assertFalse(joined.contains("00:1A"));
     assertFalse(joined.contains("971501234567"));
   }
