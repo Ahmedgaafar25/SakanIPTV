@@ -102,6 +102,13 @@ assert.ok(
 assert.ok(main.includes('"scrubberEnabledSize", dp(focused ? 22 : 12)'), "thumb bigger when focused");
 assert.ok(main.includes('"scrubberDrawable"'), "thumb drawable with white ring");
 assert.ok(main.includes("seekThumbDrawable()"), "blue thumb white-ring drawable");
+// Regression: DefaultTimeBar preserves the drawable's bounds size when
+// repositioning it; empty bounds drew the focused thumb at 0x0 (it
+// vanished on the TV). Bounds must be set before assignment.
+assert.ok(
+  main.includes("layers.setBounds(0, 0, dp(22), dp(22))"),
+  "thumb drawable bounds set so it cannot vanish",
+);
 // settings gear removed, not in traversal rows
 assert.ok(
   main.includes('gear.setVisibility(View.GONE)'),
