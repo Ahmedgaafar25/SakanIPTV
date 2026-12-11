@@ -24,7 +24,7 @@ function boot(deviceMode) {
   event('state', { deviceMode, accounts: [] });
   event('connected', { key: 'k1', name: 'Saved', mode: 'M3U' });
   d.querySelector('#settingsButton').click();
-  return { d, calls, errors };
+  return { w, d, calls, errors };
 }
 
 // TV: show-QR is the first/default sync action, scan is also available.
@@ -60,6 +60,20 @@ function boot(deviceMode) {
   assert(calls.some((c) => c[0] === 'syncShowQr'), 'syncShowQr dispatched on phone');
 }
 
-console.log('Local sync checks passed: settings QR actions, TV/phone default order');
+// 12-hour home clock formatting: midnight, noon, afternoon, ar + en.
+{
+  const { w } = boot('tv');
+  const fmt = (h, m, ar) =>
+    w.eval(`formatClockTime(new Date(2026, 11, 11, ${h}, ${m}), ${ar})`);
+  assert.equal(fmt(0, 5, true), '12:05 ص');
+  assert.equal(fmt(12, 5, true), '12:05 م');
+  assert.equal(fmt(14, 23, true), '2:23 م');
+  assert.equal(fmt(0, 5, false), '12:05 AM');
+  assert.equal(fmt(12, 5, false), '12:05 PM');
+  assert.equal(fmt(14, 23, false), '2:23 PM');
+  assert.equal(fmt(9, 7, false), '9:07 AM');
+}
+
+console.log('Local sync checks passed: settings QR actions, TV/phone default order, 12-hour clock');
 
 process.exit(0);

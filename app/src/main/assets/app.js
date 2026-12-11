@@ -1033,6 +1033,12 @@ function homeRecentsHTML() {
     "</div></section>"
   );
 }
+function formatClockTime(when, ar) {
+  const hours = when.getHours();
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const suffix = ar ? (hours < 12 ? "ص" : "م") : hours < 12 ? "AM" : "PM";
+  return hour12 + ":" + String(when.getMinutes()).padStart(2, "0") + " " + suffix;
+}
 function lastRefreshLabel(kind) {
   const at = Number(state.lastRefresh[kind]) || 0,
     ar = state.language === "ar";
@@ -1041,10 +1047,7 @@ function lastRefreshLabel(kind) {
     now = new Date(),
     day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(),
     days = Math.round((day(now) - day(when)) / 86400000),
-    time =
-      String(when.getHours()).padStart(2, "0") +
-      ":" +
-      String(when.getMinutes()).padStart(2, "0"),
+    time = formatClockTime(when, ar),
     date =
       days === 0
         ? ar
@@ -3377,11 +3380,7 @@ $("#modal").addEventListener("click", (e) => {
 function clock() {
   const now = new Date(),
     locale = state.language === "ar" ? "ar" : "en-GB";
-  const time = now.toLocaleTimeString(locale, {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }),
+  const time = formatClockTime(now, state.language === "ar"),
     date = now.toLocaleDateString(locale, {
       weekday: "long",
       year: "numeric",
@@ -3429,6 +3428,7 @@ document.addEventListener(
   },
   true,
 );
+window.formatClockTime = formatClockTime;
 clock();
 setInterval(clock, 1000);
 I18n.setLanguage("en");

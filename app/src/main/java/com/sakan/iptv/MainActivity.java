@@ -3330,7 +3330,8 @@ public class MainActivity extends Activity {
                           programmes.addAll(result);
                           List<String> labels = new ArrayList<>();
                           java.text.SimpleDateFormat f =
-                              new java.text.SimpleDateFormat("HH:mm", Locale.getDefault());
+                              new java.text.SimpleDateFormat(
+                                  "h:mm a", new Locale(language()));
                           long now = System.currentTimeMillis() / 1000;
                           for (Programme item : programmes)
                             labels.add(

@@ -304,6 +304,8 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   accepts compact `yyyyMMdd` and dotted spellings. Expiry diagnostics now
   also show each expiry field's value shape (type, length, `####-##-##`
   pattern) and parse result, still without credentials/host/MAC/token.
+- Home clock (and last-updated / guide times) now use 12-hour format
+  with ص/م in Arabic and AM/PM in English instead of 24-hour.
 - JVM tests cover the QR payload, token expiry/single-use/attempt lock,
   direction and receiver-confirm gating over a localhost server, and the
   encrypted round-trip; DOM tests cover the settings actions and the
