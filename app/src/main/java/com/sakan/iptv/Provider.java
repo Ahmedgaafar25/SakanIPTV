@@ -102,6 +102,8 @@ public final class Provider {
   private XmltvGuide guide;
   private boolean guideLoaded = false;
   volatile SubscriptionExpiry expiry = SubscriptionExpiry.unknown();
+  private volatile String lastTariffPlanId = "";
+  private volatile String lastProfileId = "";
   private volatile String endpoint = "", token = "";
   private final LinkCache linkCache = new LinkCache();
   private final ThreadLocal<String> stage = new ThreadLocal<>();
@@ -542,6 +544,10 @@ public final class Provider {
       {"account_info", "get_main_info", ""},
       {"account_info", "get_account_info", ""},
       {"tariff", "get_tariff_plan", ""},
+      {"tariff", "get_tariff_plans", ""},
+      {"stb", "get_subscription", ""},
+      {"subscription", "get_subscription", ""},
+      {"account_info", "get_subscription", ""},
       {"stb", "get_main_info", ""},
       {"stb", "get_account_info", ""},
       {"account_info", "get_profile", profileExtra()}
@@ -562,6 +568,29 @@ public final class Provider {
     JSONArray report = new JSONArray();
     for (String[] attempt : macExpiryAttempts()) {
       if (tryExpiryEndpoint(endpoint, attempt, "", collect ? report : null)) break;
+    }
+    if (expiry.status.equals("unknown") && !lastTariffPlanId.isEmpty()) {
+      // The profile names the tariff plan but carries a zero/null
+      // expiry; the plan record itself may carry the end date.
+      String[][] byPlan = {
+        {"tariff", "get_tariff_plan", "&tariff_plan_id=" + enc(lastTariffPlanId)},
+        {"tariff", "get_tariff_plan", "&id=" + enc(lastTariffPlanId)},
+        {"tariff", "get_tariff_plans", "&tariff_plan_id=" + enc(lastTariffPlanId)}
+      };
+      for (String[] attempt : byPlan) {
+        if (tryExpiryEndpoint(endpoint, attempt, " (by tariff_plan_id)",
+            collect ? report : null)) break;
+      }
+    }
+    if (expiry.status.equals("unknown") && !lastProfileId.isEmpty()) {
+      String[][] byId = {
+        {"account_info", "get_main_info", "&id=" + enc(lastProfileId)},
+        {"account_info", "get_account_info", "&id=" + enc(lastProfileId)}
+      };
+      for (String[] attempt : byId) {
+        if (tryExpiryEndpoint(endpoint, attempt, " (by profile id)",
+            collect ? report : null)) break;
+      }
     }
     if (expiry.status.equals("unknown")) {
       forceRehandshake();
@@ -610,6 +639,13 @@ public final class Provider {
     JSONObject entry = new JSONObject();
     try {
       Object payload = portalAt(base, attempt[0], attempt[1], attempt[2]);
+      if (payload instanceof JSONObject) {
+        JSONObject obj = (JSONObject) payload;
+        String plan = obj.optString("tariff_plan_id", "").trim();
+        if (!plan.isEmpty() && !plan.equals("0")) lastTariffPlanId = plan;
+        String pid = obj.optString("id", "").trim();
+        if (!pid.isEmpty() && attempt[1].equals("get_profile")) lastProfileId = pid;
+      }
       boolean responded =
           payload != null
               && (!(payload instanceof JSONObject) || ((JSONObject) payload).length() > 0)
