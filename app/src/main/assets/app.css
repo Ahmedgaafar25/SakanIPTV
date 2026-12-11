@@ -117,7 +117,7 @@ main {
   height: 100%;
   padding: 0 3%;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   overflow-anchor: none;
 }
 .content {
@@ -558,7 +558,7 @@ html[lang="ar"] .header-back svg {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   background: var(--menu);
   border: 1px solid #e8faff66;
 }
@@ -759,7 +759,7 @@ html[lang="ar"] .header-back svg {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   background: #183342e6;
   color: #fff;
 }
@@ -824,7 +824,7 @@ html[lang="ar"] .header-back svg {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding: 4.8rem 0.3rem 0.4rem;
   overflow-anchor: none;
 }
@@ -1002,7 +1002,7 @@ html[lang="ar"] .header-back svg {
   width: min(48rem, 100%);
   max-height: 92vh;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding: 2.1rem;
   border-radius: 0.8rem;
   border: 1px solid #f7ffffaa;
@@ -2244,10 +2244,15 @@ html[data-theme="dark"] .home-section:focus-within {
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.35rem 0.15rem 0.7rem;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   scroll-snap-type: x proximity;
 }
 .recent-card {
+  /* 1.17.6: containing block for the absolute .watch-status progress
+     bar. Without it the bar escaped to .app and rendered as a stray
+     full-width line along the bottom edge of the home screen. */
+  position: relative;
+  overflow: hidden;
   flex: 0 0 11rem;
   scroll-snap-align: start;
   border-radius: 0.9rem;
@@ -2914,7 +2919,7 @@ html[data-theme="dark"] .bulk-action:focus-visible {
   overflow-wrap: anywhere;
   max-height: 14rem;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 .detail-plot .spinner,
 .detail-loading .spinner {
@@ -2965,4 +2970,29 @@ main::-webkit-scrollbar,
   width: 0;
   height: 0;
   display: none;
+}
+
+/* 1.17.6: expiry diagnostics (field names only). */
+.expiry-diag {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  max-height: 50vh;
+  overflow: auto;
+  scrollbar-width: none;
+  background: #52738722;
+  border-radius: 0.6rem;
+  padding: 0.7rem;
+}
+
+/* 1.17.6: header refresh icon spins while content refreshes. */
+#refreshButton.spinning svg {
+  animation: sakan-spin 0.9s linear infinite;
+}
+@keyframes sakan-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

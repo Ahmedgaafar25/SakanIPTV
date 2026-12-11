@@ -214,8 +214,10 @@ public final class Provider {
     if (macMode) {
       h.put(
           "Cookie",
+          // MAG boxes send the MAC plain (colons unencoded); some
+          // portals key account_info lookups off the raw cookie value.
           "mac="
-              + enc(profile.optString("mac").toUpperCase(Locale.ROOT))
+              + profile.optString("mac").toUpperCase(Locale.ROOT)
               + "; stb_lang=en; timezone=Asia%2FDubai");
       h.put("X-User-Agent", "Model: MAG250; Link: Ethernet");
       if (!token.isEmpty()) h.put("Authorization", "Bearer " + token);
@@ -275,11 +277,39 @@ public final class Provider {
   }
 
   Object portal(String type, String action, String extra) throws Exception {
+    return portalAt(endpoint, type, action, extra);
+  }
+
+  Object portalAt(String base, String type, String action, String extra) throws Exception {
     stage.set(action);
     Object o =
-        request(endpoint + "?type=" + type + "&action=" + action + "&JsHttpRequest=1-xml" + extra);
+        request(base + "?type=" + type + "&action=" + action + "&JsHttpRequest=1-xml" + extra);
     if (!(o instanceof JSONObject)) throw new Exception("رد البوابة غير صالح");
-    return ((JSONObject) o).opt("js");
+    return unwrapPortal((JSONObject) o);
+  }
+
+  /**
+   * Portal payloads normally ride under "js", but some Ministra builds
+   * wrap account replies in "data"/"result" or double-encode the block
+   * as a JSON string — reading only "js" silently yielded nothing.
+   */
+  static Object unwrapPortal(JSONObject o) {
+    for (String key : new String[] {"js", "data", "result"}) {
+      if (!o.has(key)) continue;
+      Object value = o.opt(key);
+      if (value == null || value == JSONObject.NULL) continue;
+      if (value instanceof String) {
+        String text = ((String) value).trim();
+        if (text.startsWith("{") || text.startsWith("["))
+          try {
+            return new JSONTokener(text).nextValue();
+          } catch (Exception ignored) {
+            return value;
+          }
+      }
+      return value;
+    }
+    return o.opt("js");
   }
 
   /** Opens a text resource (playlist/XMLTV) with the same redirect policy as request(). */
@@ -470,7 +500,15 @@ public final class Provider {
   }
 
   private String profileExtra() {
-    return "&hd=1&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi"
+    // Full MAG250 get_profile parameter set: some portals only include
+    // expire_billing_date/tariff fields when ver/num_banks are present.
+    return "&hd=1&ver="
+        + enc(
+            "ImageDescription: 0.2.18-r23-250; ImageDate: Fri Jan 15 15:20:44 EET 2016;"
+                + " PORTAL version: 5.6.1; API Version: JS API version: 343;"
+                + " STB API version: 134; Player Engine version: 0x566")
+        + "&num_banks=2&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi"
+        + "&hw_version=1.7-BD-00&not_valid_token=0"
         + "&auth_second_step=1&sn="
         + enc(profile.optString("serial"))
         + "&device_id="
@@ -490,30 +528,182 @@ public final class Provider {
       if (!value.status.equals("unknown")) expiry = value;
       return;
     }
-    // MAC portals disagree on where the expiry lives; other players show
-    // it for portals where get_main_info alone gave us nothing. Walk the
-    // known account endpoints (bounded, stop at the first real answer):
-    // account_info main info, the STB profile, account_info variants and
-    // the tariff plan block.
-    String[][] attempts = {
+    walkMacExpiry(false);
+  }
+
+  private String[][] macExpiryAttempts() {
+    return new String[][] {
       {"account_info", "get_main_info", ""},
       {"stb", "get_profile", profileExtra()},
       {"account_info", "get_account_info", ""},
       {"tariff", "get_tariff_plan", ""},
-      {"stb", "get_main_info", ""}
+      {"stb", "get_main_info", ""},
+      {"stb", "get_account_info", ""},
+      {"account_info", "get_profile", profileExtra()}
     };
-    for (String[] attempt : attempts) {
-      try {
-        SubscriptionExpiry value =
-            SubscriptionExpiry.parseAny(
-                portal(attempt[0], attempt[1], attempt[2]), false, serverZone);
-        if (!value.status.equals("unknown")) {
-          expiry = value;
-          return;
-        }
-      } catch (Exception ignored) {
-        // Optional account endpoints: a missing module must not fail refresh.
+  }
+
+  /**
+   * MAC portals disagree on where the expiry lives; other players show
+   * it for portals where get_main_info alone gave us nothing. Walk the
+   * known account endpoints (bounded, stop at the first real answer).
+   * If every attempt comes back empty, refresh the token once and
+   * retry the two canonical endpoints, then try the sibling portal
+   * path (server/load.php vs portal.php — account modules sometimes
+   * exist on only one of them). When {@code collect} is set, returns
+   * a keys-only diagnostics object (field names, never values).
+   */
+  private JSONObject walkMacExpiry(boolean collect) {
+    JSONArray report = new JSONArray();
+    for (String[] attempt : macExpiryAttempts()) {
+      if (tryExpiryEndpoint(endpoint, attempt, "", collect ? report : null)) break;
+    }
+    if (expiry.status.equals("unknown")) {
+      forceRehandshake();
+      String[][] retry = {
+        {"account_info", "get_main_info", ""},
+        {"stb", "get_profile", profileExtra()}
+      };
+      for (String[] attempt : retry) {
+        if (tryExpiryEndpoint(endpoint, attempt, " (after re-handshake)",
+            collect ? report : null)) break;
       }
+    }
+    if (expiry.status.equals("unknown")) {
+      String sibling =
+          endpoint.endsWith("/portal.php")
+              ? endpoint.replaceAll("/portal\\.php$", "/server/load.php")
+              : endpoint.endsWith("/server/load.php")
+                  ? endpoint.replaceAll("/server/load\\.php$", "/portal.php")
+                  : "";
+      if (!sibling.isEmpty() && !sibling.equals(endpoint)) {
+        String[][] retry = {
+          {"account_info", "get_main_info", ""},
+          {"stb", "get_profile", profileExtra()}
+        };
+        for (String[] attempt : retry) {
+          if (tryExpiryEndpoint(sibling, attempt, " (alternate portal path)",
+              collect ? report : null)) break;
+        }
+      }
+    }
+    if (!collect) return null;
+    JSONObject diag = new JSONObject();
+    try {
+      diag.put("accountType", "MAC")
+          .put("status", expiry.status)
+          .put("at", expiry.at)
+          .put("endpoints", report);
+    } catch (Exception ignored) {
+    }
+    return diag;
+  }
+
+  /** One expiry attempt; true when a real expiry was found. */
+  private boolean tryExpiryEndpoint(
+      String base, String[] attempt, String suffix, JSONArray report) {
+    JSONObject entry = new JSONObject();
+    try {
+      Object payload = portalAt(base, attempt[0], attempt[1], attempt[2]);
+      boolean responded =
+          payload != null
+              && (!(payload instanceof JSONObject) || ((JSONObject) payload).length() > 0)
+              && (!(payload instanceof JSONArray) || ((JSONArray) payload).length() > 0);
+      if (report != null)
+        entry
+            .put("endpoint", attempt[0] + "/" + attempt[1] + suffix)
+            .put("ok", responded)
+            .put("fields", new JSONArray(SubscriptionExpiry.fieldNames(payload)))
+            .put("expiryFieldFound", SubscriptionExpiry.hasExpiryField(payload));
+      SubscriptionExpiry value = SubscriptionExpiry.parseAny(payload, false, serverZone);
+      if (!value.status.equals("unknown")) {
+        expiry = value;
+        if (report != null) report.put(entry);
+        return true;
+      }
+    } catch (Exception e) {
+      // Optional account endpoints: a missing module must not fail refresh.
+      if (report != null)
+        try {
+          entry
+              .put("endpoint", attempt[0] + "/" + attempt[1] + suffix)
+              .put("ok", false)
+              .put(
+                  "error",
+                  e instanceof HttpFailure ? "HTTP " + ((HttpFailure) e).status : "no response")
+              .put("fields", new JSONArray())
+              .put("expiryFieldFound", false);
+        } catch (Exception ignored) {
+        }
+    }
+    if (report != null) report.put(entry);
+    return false;
+  }
+
+  private void forceRehandshake() {
+    synchronized (this) {
+      try {
+        Object o = portal("stb", "handshake", "&token=");
+        String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
+        if (!fresh.isEmpty()) token = fresh;
+        SubscriptionExpiry handshakeExpiry = SubscriptionExpiry.parseAny(o, false, serverZone);
+        if (!handshakeExpiry.status.equals("unknown")) expiry = handshakeExpiry;
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  /**
+   * Keys-only expiry diagnostics for the Settings screen: which account
+   * endpoints responded and which field NAMES they carried. No values,
+   * no host, no MAC, no token — safe to screenshot and share.
+   */
+  public JSONObject expiryDiagnostics() {
+    JSONObject diag = new JSONObject();
+    try {
+      if (m3uMode) {
+        return diag.put("accountType", "M3U")
+            .put("status", expiry.status)
+            .put("at", expiry.at)
+            .put("endpoints", new JSONArray());
+      }
+      if (!macMode) {
+        JSONArray report = new JSONArray();
+        JSONObject entry = new JSONObject();
+        try {
+          Object response = request(xc("", ""));
+          JSONObject data =
+              response instanceof JSONObject
+                  ? ((JSONObject) response).optJSONObject("user_info")
+                  : null;
+          entry
+              .put("endpoint", "player_api user_info")
+              .put("ok", data != null)
+              .put("fields", new JSONArray(SubscriptionExpiry.fieldNames(data)))
+              .put("expiryFieldFound", SubscriptionExpiry.hasExpiryField(data));
+          if (data != null) {
+            SubscriptionExpiry value = SubscriptionExpiry.parse(data, true, serverZone);
+            if (!value.status.equals("unknown")) expiry = value;
+          }
+        } catch (Exception e) {
+          entry
+              .put("endpoint", "player_api user_info")
+              .put("ok", false)
+              .put(
+                  "error",
+                  e instanceof HttpFailure ? "HTTP " + ((HttpFailure) e).status : "no response")
+              .put("fields", new JSONArray())
+              .put("expiryFieldFound", false);
+        }
+        report.put(entry);
+        return diag.put("accountType", "Xtream")
+            .put("status", expiry.status)
+            .put("at", expiry.at)
+            .put("endpoints", report);
+      }
+      return walkMacExpiry(true);
+    } catch (Exception e) {
+      return diag;
     }
   }
 

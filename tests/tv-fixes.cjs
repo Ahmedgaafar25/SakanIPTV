@@ -258,6 +258,7 @@ function boot() {
     "pip",
     "parentalButton",
     "connectionButton",
+    "expiryDiagButton",
     "lockNow",
     "bufferProfile",
     "organizeLibrary",

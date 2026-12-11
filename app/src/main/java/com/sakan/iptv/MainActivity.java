@@ -693,6 +693,36 @@ public class MainActivity extends Activity {
       case "diagnostics":
         connectionTest();
         break;
+      case "expiryDiagnostics":
+        {
+          Provider client = api;
+          int generation = accountGeneration;
+          workers.submit(
+              () -> {
+                JSONObject diag =
+                    client == null ? new JSONObject() : client.expiryDiagnostics();
+                main.post(
+                    () -> {
+                      if (generation != accountGeneration || destroyed) return;
+                      emit("expiryDiagnostics", diag);
+                      // A date found by diagnostics should show on Home too.
+                      refreshSubscription();
+                    });
+              });
+          break;
+        }
+      case "copyText":
+        {
+          String text = data.optString("text", "");
+          if (!text.isEmpty() && text.length() <= 20000) {
+            android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null)
+              clipboard.setPrimaryClip(
+                  android.content.ClipData.newPlainText("Sakan IPTV", text));
+          }
+          break;
+        }
       case "previewBounds":
         previewBounds(data);
         break;

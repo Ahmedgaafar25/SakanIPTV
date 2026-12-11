@@ -57,7 +57,17 @@ final class SubscriptionExpiry {
     "expiry_time",
     "end_time",
     "valid_to",
-    "active_until"
+    "active_until",
+    "billing_date",
+    "paid_till",
+    "paid_until",
+    "valid_till",
+    "tariff_expire",
+    "account_end_date",
+    "finish_date",
+    "date_finish",
+    "subscription_expire_date",
+    "user_expire_date"
   };
 
   private static final String[] DAY_FIELDS = {
@@ -77,14 +87,25 @@ final class SubscriptionExpiry {
     "account",
     "stb",
     "main_info",
-    "info"
+    "info",
+    "js",
+    "data",
+    "result",
+    "response"
   };
 
   static SubscriptionExpiry parse(JSONObject data, boolean xtream, TimeZone zone) {
     if (data == null) return unknown();
+    // Portals vary field casing (End_Date, EXPIRE_BILLING_DATE, ...).
+    Map<String, Object> byLower = new HashMap<>();
+    Iterator<String> keys = data.keys();
+    while (keys.hasNext()) {
+      String key = keys.next();
+      byLower.put(key.toLowerCase(Locale.ROOT), data.opt(key));
+    }
     for (String field : xtream ? new String[] {"exp_date"} : MAC_FIELDS) {
-      if (!data.has(field)) continue;
-      Object value = data.opt(field);
+      if (!byLower.containsKey(field)) continue;
+      Object value = byLower.get(field);
       if (value == JSONObject.NULL) {
         if (xtream) return new SubscriptionExpiry("unlimited", 0);
         continue;
@@ -95,9 +116,9 @@ final class SubscriptionExpiry {
     if (!xtream) {
       // Some portals only report how many days are left.
       for (String field : DAY_FIELDS) {
-        if (!data.has(field)) continue;
+        if (!byLower.containsKey(field)) continue;
         try {
-          double days = Double.parseDouble(String.valueOf(data.opt(field)).trim());
+          double days = Double.parseDouble(String.valueOf(byLower.get(field)).trim());
           if (days > 0 && days < 36500)
             return new SubscriptionExpiry(
                 "dated", System.currentTimeMillis() + Math.round(days * 86400000.0));
@@ -115,6 +136,17 @@ final class SubscriptionExpiry {
 
   /** Parses a portal payload that may be an object or an array wrapping one. */
   static SubscriptionExpiry parseAny(Object payload, boolean xtream, TimeZone zone) {
+    if (payload instanceof String) {
+      // Some portals double-encode the js block as a JSON string.
+      String text = ((String) payload).trim();
+      if (text.startsWith("{") || text.startsWith("["))
+        try {
+          return parseAny(new JSONTokener(text).nextValue(), xtream, zone);
+        } catch (Exception ignored) {
+          return unknown();
+        }
+      return unknown();
+    }
     if (payload instanceof JSONObject) return parse((JSONObject) payload, xtream, zone);
     if (payload instanceof JSONArray) {
       JSONArray arr = (JSONArray) payload;
@@ -191,6 +223,61 @@ final class SubscriptionExpiry {
       } catch (Exception ignored) {
       }
     return unknown();
+  }
+
+  /**
+   * Field NAMES present in a portal payload (dotted paths, keys only —
+   * never values), for the expiry diagnostics screen. Sanitised and
+   * capped so a screenshot can be shared safely.
+   */
+  static List<String> fieldNames(Object payload) {
+    List<String> out = new ArrayList<>();
+    collectFieldNames(payload, "", out, 0);
+    return out;
+  }
+
+  private static void collectFieldNames(
+      Object payload, String prefix, List<String> out, int depth) {
+    if (out.size() >= 120 || depth > 4) return;
+    if (payload instanceof String) {
+      String text = ((String) payload).trim();
+      if (text.startsWith("{") || text.startsWith("["))
+        try {
+          collectFieldNames(new JSONTokener(text).nextValue(), prefix, out, depth + 1);
+        } catch (Exception ignored) {
+        }
+      return;
+    }
+    if (payload instanceof JSONArray) {
+      JSONArray arr = (JSONArray) payload;
+      if (arr.length() > 0) collectFieldNames(arr.opt(0), prefix, out, depth + 1);
+      return;
+    }
+    if (!(payload instanceof JSONObject)) return;
+    JSONObject object = (JSONObject) payload;
+    Iterator<String> keys = object.keys();
+    while (keys.hasNext() && out.size() < 120) {
+      String key = keys.next();
+      String clean = key.replaceAll("[^A-Za-z0-9_.-]", "").substring(
+          0, Math.min(48, key.replaceAll("[^A-Za-z0-9_.-]", "").length()));
+      if (clean.isEmpty()) continue;
+      String path = prefix.isEmpty() ? clean : prefix + "." + clean;
+      out.add(path);
+      collectFieldNames(object.opt(key), path, out, depth + 1);
+    }
+  }
+
+  /** True when any expiry-like field name appears anywhere in the payload. */
+  static boolean hasExpiryField(Object payload) {
+    Set<String> wanted = new HashSet<>();
+    for (String f : MAC_FIELDS) wanted.add(f);
+    for (String f : DAY_FIELDS) wanted.add(f);
+    wanted.add("exp_date");
+    for (String path : fieldNames(payload)) {
+      String leaf = path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+      if (wanted.contains(leaf)) return true;
+    }
+    return false;
   }
 
   JSONObject json() {

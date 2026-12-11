@@ -271,6 +271,27 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.6 — Bottom line root cause, MAC expiry diagnostics, header refresh
+
+- The stray line along the bottom of Home is fixed at the root: it was
+  the recently-watched cards' watch-progress bar escaping to the page
+  bottom because the card was not a containing block. The card now
+  clips its own progress bar, and in-page scrollbars are fully hidden
+  (`scrollbar-width: none` everywhere).
+- MAC/Stalker expiry: account replies wrapped in `data`/`result`,
+  double-encoded JSON strings, and differently-cased field names now
+  parse; `get_profile` sends the full MAG parameter set (`ver`,
+  `num_banks`, …), the cookie MAC is sent plain like a MAG box, and a
+  failed walk retries after a fresh handshake and on the sibling
+  portal path (`server/load.php` vs `portal.php`). Settings gains
+  **Expiry date diagnostics**: which account endpoints responded and
+  which field *names* they carried (never values, host, MAC or token),
+  copyable for support.
+- Header actions are distinct: the profile pill opens the account
+  switcher, and the circular refresh icon now actually refreshes all
+  sections' content in place (spinning while refreshing) instead of
+  also opening accounts.
+
 ## Version 1.17.5 — MAC expiry, background counts, no green line
 
 - MAC/Stalker subscription expiry now shows on Home for portals where it

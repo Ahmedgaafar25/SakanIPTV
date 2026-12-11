@@ -1083,6 +1083,22 @@ function homeHTML() {
     "</strong></span></footer>";
   return html;
 }
+function refreshAllContent() {
+  if (!state.connected) {
+    toast("أضف حسابك أولًا");
+    return;
+  }
+  // Header refresh icon: refresh every section's content in place.
+  // It must not open accounts — that is the profile pill's job.
+  for (const kind of ["live", "vod", "series"]) {
+    if (kind === "series" && state.connected.mode === "M3U") continue;
+    state.refreshing[kind] = true;
+    state.refreshError[kind] = "";
+    requestLibrary(kind, "*", true);
+  }
+  toast("جارٍ التحديث…");
+  render();
+}
 function refreshSection(kind) {
   if (!state.connected) {
     showAccounts();
@@ -1593,6 +1609,12 @@ function showDeviceChoice() {
     );
 }
 function render() {
+  const refreshButton = $("#refreshButton");
+  if (refreshButton)
+    refreshButton.classList.toggle(
+      "spinning",
+      Object.values(state.refreshing || {}).some(Boolean),
+    );
   document.body.dataset.device = state.deviceMode || "setup";
   document.body.classList.toggle(
     "choosing-device",
@@ -2451,7 +2473,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.17.5 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button><button class="secondary" id="expiryDiagButton">تشخيص تاريخ الانتهاء</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.17.6 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;
@@ -2465,6 +2487,13 @@ function showSettings() {
       category: state.category,
     });
   $("#connectionButton").onclick = () => call("diagnostics");
+  $("#expiryDiagButton").onclick = () => {
+    showModal(
+      "expiry-diagnostics",
+      "<h2>تشخيص تاريخ الانتهاء</h2><p class=\"settings-note\">جارٍ سؤال السيرفر…</p>",
+    );
+    call("expiryDiagnostics");
+  };
   $("#lockNow").onclick = () => {
     call("lockNow");
     closeModal();
@@ -2508,6 +2537,46 @@ function showSettings() {
     render();
   };
   $("#manageAccounts").onclick = showAccounts;
+}
+
+function showExpiryDiagnostics(diag) {
+  const lines = [];
+  const ar = state.language === "ar";
+  lines.push(
+    (ar ? "نوع الحساب: " : "Account type: ") + (diag.accountType || "?"),
+  );
+  lines.push(
+    (ar ? "حالة الانتهاء: " : "Expiry status: ") + (diag.status || "unknown"),
+  );
+  for (const ep of diag.endpoints || []) {
+    lines.push("");
+    lines.push(
+      ep.endpoint +
+        " — " +
+        (ep.ok ? (ar ? "رد" : "responded") : ar ? "لا رد" : "no response") +
+        (ep.error ? " (" + ep.error + ")" : ""),
+    );
+    lines.push(
+      (ar ? "حقل انتهاء موجود: " : "Expiry field present: ") +
+        (ep.expiryFieldFound ? (ar ? "نعم" : "yes") : ar ? "لا" : "no"),
+    );
+    lines.push(
+      (ar ? "الحقول: " : "Fields: ") + ((ep.fields || []).join(", ") || "—"),
+    );
+  }
+  const text = lines.join("\n");
+  showModal(
+    "expiry-diagnostics",
+    "<h2>تشخيص تاريخ الانتهاء</h2>" +
+      '<p class="settings-note">أسماء الحقول فقط، بدون أي قيم أو بيانات حساب. صوّر الشاشة أو انسخ النص وابعته للمطوّر.</p>' +
+      '<pre class="expiry-diag" dir="ltr" data-provider>' +
+      esc(text) +
+      '</pre><div class="form-actions"><button type="button" class="secondary" id="copyExpiryDiag">نسخ التشخيص</button></div>',
+  );
+  $("#copyExpiryDiag").onclick = () => {
+    call("copyText", { text });
+    toast("تم نسخ التشخيص");
+  };
 }
 window.NativeEvents = function (raw) {
   let event;
@@ -2742,6 +2811,8 @@ window.NativeEvents = function (raw) {
       state.lastRefresh = d.times || state.lastRefresh;
       if (state.page === "home") render();
     }
+  } else if (type === "expiryDiagnostics") {
+    showExpiryDiagnostics(d);
   } else if (type === "subscription") {
     if (state.connected && d.key === state.connected.key) {
       state.expiry = d.expiry || { status: "unknown", at: 0 };
@@ -3191,7 +3262,7 @@ $("#homeSearch").onclick = () => {
   render();
   $("#sectionSearch")?.focus();
 };
-$("#accountsButton").onclick = showAccounts;
+$("#refreshButton").onclick = refreshAllContent;
 $("#welcomeButton").onclick = showAccounts;
 $("#settingsButton").onclick = showSettings;
 $("#themeButton").onclick = () => {
