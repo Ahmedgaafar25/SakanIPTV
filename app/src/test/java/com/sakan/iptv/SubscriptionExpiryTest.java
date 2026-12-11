@@ -271,4 +271,39 @@ public class SubscriptionExpiryTest {
             .put("phone", "2027-01-27");
     assertEquals(expected, SubscriptionExpiry.parse(profile, false, utc).at);
   }
+
+  @Test
+  public void monthNameDateInPhone() throws Exception {
+    long expected = 1801008000000L; // 2027-01-27 UTC
+    // Exact real-portal get_main_info phone value (? = comma artifact).
+    String[] cases = {
+      "January 27? 2027? 12:59 am",
+      "January 27, 2027, 12:59 am",
+      "27 January 2027",
+      "Jan 27, 2027",
+      "27 Jan 2027",
+      "January 27th, 2027",
+      "٢٧ يناير ٢٠٢٧",
+      "27 يناير 2027"
+    };
+    for (String phone : cases)
+      assertEquals(
+          phone,
+          expected,
+          SubscriptionExpiry.parse(new JSONObject().put("phone", phone), false, utc).at);
+    // Diagnostics show the phone parse result.
+    String joined =
+        String.join(
+            "\n",
+            SubscriptionExpiry.expiryFieldShapes(
+                new JSONObject().put("phone", "January 27? 2027? 12:59 am"), utc));
+    assertTrue(joined.contains("phone:"));
+    assertTrue(joined.contains("parsed=2027-01-27"));
+    // Impossible month-name dates stay unknown.
+    assertEquals(
+        "unknown",
+        SubscriptionExpiry.parse(
+                new JSONObject().put("phone", "February 30, 2027"), false, utc)
+            .status);
+  }
 }
