@@ -189,6 +189,7 @@ public class MacCatalogTest {
 
   @Test
   public void collectPagesOrdersDedupesAndKeepsPartialOn429() throws Exception {
+    Provider.clearMacPartial();
     List<JSONObject> first = new ArrayList<>();
     first.add(new JSONObject().put("id", "1").put("name", "A"));
     Provider.MacPage firstPage = new Provider.MacPage(first, 4, true);
@@ -211,6 +212,10 @@ public class MacCatalogTest {
     // partial result is kept instead of failing the whole list.
     assertEquals(Arrays.asList("1", "2"), emitted);
     assertEquals(2, all.size());
+    // ...and it is flagged partial so category counts stay unknown, not 0.
+    assertFalse(mac().itemsComplete());
+    Provider.clearMacPartial();
+    assertTrue(mac().itemsComplete());
   }
 
   @Test
@@ -235,5 +240,48 @@ public class MacCatalogTest {
     assertEquals("ffmpeg http://x/7", entry.items.get(0).cmd);
     assertEquals("Movies", entry.categories.get("8"));
     assertNull(cache.read("other-account", "vod", "*"));
+    // Completeness round-trips; legacy/default writes are not complete.
+    assertFalse(entry.complete);
+    cache.write("account-secret-key", "vod", "*", cats, Collections.singletonList(item), true);
+    assertTrue(cache.read("account-secret-key", "vod", "*").complete);
+  }
+
+  @Test
+  public void macItemCategorySpellingsAndMultiCategory() throws Exception {
+    // genre_id / category spellings, whitespace, and no "*" fallback:
+    // rows counted under "*" made their real category show 0.
+    assertEquals(
+        "9",
+        Provider.macItem(
+                new JSONObject().put("id", "1").put("name", "A").put("genre_id", " 9 "),
+                "*",
+                false)
+            .category);
+    assertEquals(
+        "9",
+        Provider.macItem(
+                new JSONObject().put("id", "1").put("name", "A").put("category", 9), "*", false)
+            .category);
+    assertEquals(
+        "",
+        Provider.macItem(new JSONObject().put("id", "1").put("name", "A"), "*", false).category);
+    assertEquals(
+        "9",
+        Provider.macItem(new JSONObject().put("id", "1").put("name", "A"), "9", false).category);
+    Provider.Item multi =
+        Provider.macItem(
+            new JSONObject()
+                .put("id", "1")
+                .put("name", "A")
+                .put("category_id", "7")
+                .put("category_ids", new JSONArray().put(7).put(" 9 ").put("9").put("*")),
+            "*",
+            false);
+    assertEquals("7", multi.category);
+    assertEquals(Collections.singletonList("9"), multi.categories);
+    assertEquals("9", multi.json("vod", false).getJSONArray("categories").getString(0));
+    // Disk-cache restore keeps multi-category membership.
+    Provider.Item restored = Provider.restored(multi.cacheJson("vod"));
+    assertEquals(Collections.singletonList("9"), restored.categories);
   }
 }
