@@ -268,7 +268,6 @@ function boot() {
     "format",
     "agent",
     "syncShowQr",
-    "syncScanQr",
     "exportBackup",
     "importBackup",
     "checkUpdates",
