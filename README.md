@@ -271,6 +271,24 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.1 — QR screen stays open, MAC expiry reaches Home
+
+- TV sync settings show only **Show QR for sync** (TVs have no camera);
+  phone sync settings show only **Scan QR** (manual entry remains the
+  camera-denied fallback).
+- Fixed the TV **Show QR for sync** screen opening and closing within a
+  second: dismissing the previous sync dialog was posted asynchronously
+  and raced with assigning the new one, so it dismissed the QR dialog
+  itself. The dialog to dismiss is now captured up front. If the local
+  sync server or QR creation fails, the error stays on screen with a
+  **Retry** button instead of silently closing.
+- MAC subscription expiry now reaches Home reliably: the expiry walk
+  asks `stb/get_profile` first (the endpoint that actually carries
+  `tariff_expired_date`), Home requests an expiry refresh on every open
+  (not only on fresh connect), a stuck in-flight flag no longer blocks
+  later refreshes after account switches, and a known date is never
+  overwritten by a later "unknown".
+
 ## Version 1.18.0 — Local QR sync between phone and TV
 
 - Settings gains **Sync with another device** (المزامنة مع جهاز آخر). On the
