@@ -134,16 +134,14 @@ final class SubscriptionExpiry {
       // field — get_main_info returning only {mac, phone} is the tell.
       // Only accept values that look like a formatted date, never bare
       // digits, so a real phone number is not mistaken for an epoch.
-      for (String field : new String[] {"phone", "comment"}) {
+      for (String field : new String[] {"phone", "comment", "name", "fname"}) {
         List<Object> values = candidates.get(field);
         if (values == null) continue;
         for (Object value : values) {
           if (value == JSONObject.NULL || value instanceof JSONObject
               || value instanceof JSONArray) continue;
           String text = String.valueOf(value).trim();
-          if (!text.matches(".*\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}.*")
-              && !text.matches(".*\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}.*")) continue;
-          SubscriptionExpiry parsed = parseValue(text, zone);
+          SubscriptionExpiry parsed = parseEmbeddedDate(text, zone);
           if (!parsed.status.equals("unknown")) return parsed;
         }
       }
@@ -262,12 +260,10 @@ final class SubscriptionExpiry {
     // invalid (e.g. 25:00:00) — do not salvage its date part below.
     if (text.matches("\\d{4}-\\d{1,2}-\\d{1,2}([ T]\\d{1,2}:\\d{1,2}(:\\d{1,2})?)?"))
       return unknown();
-    // Date embedded in a longer label, e.g. "Expires: 2030-01-01".
-    Matcher iso = Pattern.compile("\\d{4}-\\d{2}-\\d{2}").matcher(text);
-    if (iso.find()) return parseDate(iso.group(), zone);
-    Matcher dotted = Pattern.compile("\\d{2}\\.\\d{2}\\.\\d{4}").matcher(text);
-    if (dotted.find()) return parseDate(dotted.group(), zone);
-    return unknown();
+    // Only salvage when extra label text surrounds the date; a bare
+    // invalid date must stay unknown (and must not recurse).
+    if (text.matches("[0-9./-]+")) return unknown();
+    return parseEmbeddedDate(text, zone);
   }
 
   /**
@@ -279,6 +275,43 @@ final class SubscriptionExpiry {
    * are normalised; genuinely impossible dates (month 13 with day 40,
    * Feb 30, all-zero) stay unknown.
    */
+
+  /**
+   * Date embedded in free text (phone/comment/name on some Stalker
+   * panels, e.g. "Expire: 27.01.2027" or "2027-01-27"). Requires a
+   * full date pattern so real phone numbers never false-positive;
+   * a bare epoch is only accepted standalone or next to an expiry
+   * keyword, in a plausible 2020-2035 range.
+   */
+  static SubscriptionExpiry parseEmbeddedDate(String raw, TimeZone zone) {
+    if (raw == null) return unknown();
+    String text = raw.trim();
+    String[] patterns = {
+      "\\d{4}-\\d{1,2}-\\d{1,2}",
+      "\\d{1,2}\\.\\d{1,2}\\.\\d{4}",
+      "\\d{1,2}/\\d{1,2}/\\d{4}",
+      "\\d{1,2}-\\d{1,2}-\\d{4}",
+      "\\d{4}\\.\\d{1,2}\\.\\d{1,2}",
+      "\\d{4}/\\d{1,2}/\\d{1,2}"
+    };
+    for (String pattern : patterns) {
+      Matcher m = Pattern.compile(pattern).matcher(text);
+      while (m.find()) {
+        SubscriptionExpiry parsed = parseValue(m.group(), zone);
+        if (!parsed.status.equals("unknown")) return parsed;
+      }
+    }
+    Matcher epoch = Pattern.compile("(?<!\\d)(1[5-9]\\d{8}|20\\d{8})(?!\\d)").matcher(text);
+    boolean keyword =
+        text.toLowerCase(Locale.ROOT).matches(".*(expir|valid|until|end|tariff).*");
+    if (epoch.find() && (keyword || text.equals(epoch.group()))) {
+      long stamp = Long.parseLong(epoch.group());
+      if (stamp >= 1577836800L && stamp <= 2051222400L)
+        return new SubscriptionExpiry("dated", stamp * 1000L);
+    }
+    return unknown();
+  }
+
   private static SubscriptionExpiry parseIsoComponents(String text, TimeZone zone) {
     Matcher m =
         Pattern.compile(
@@ -431,7 +464,7 @@ final class SubscriptionExpiry {
   // look like a date, and host/MAC/token/passwords never appear.
   private static final String[] VALUE_FIELDS = {
     "expire_billing_date", "tariff_expired_date", "created", "last_active",
-    "tariff_plan_id", "phone", "comment"
+    "tariff_plan_id", "phone", "comment", "name", "fname"
   };
 
   private static void collectDateValues(
@@ -470,12 +503,18 @@ final class SubscriptionExpiry {
             text.matches(".*\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}.*")
                 || text.matches(".*\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}.*")
                 || text.matches("\\d{4}-\\d{2}-\\d{2}.*");
+        // v3: phone/comment shown verbatim (user's own account text,
+        // labelled) because some panels stash the expiry there;
+        // name/fname only when date-like. Capped + sanitised.
         boolean show =
             leaf.equals("phone") || leaf.equals("comment")
-                ? dateLike
-                : text.length() <= 40;
-        if (show && !text.isEmpty())
-          out.add("value " + path + " = " + text.replaceAll("[^A-Za-z0-9 :./+_-]", "?"));
+                ? true
+                : leaf.equals("name") || leaf.equals("fname") ? dateLike : text.length() <= 40;
+        if (show && !text.isEmpty()) {
+          String shown = text.length() > 80 ? text.substring(0, 80) + "…" : text;
+          out.add(
+              "value " + path + " = " + shown.replaceAll("[^\\p{L}0-9 :./+_@()-]", "?"));
+        }
       }
       collectDateValues(value, path, out, depth + 1);
     }
