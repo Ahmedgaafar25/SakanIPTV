@@ -271,6 +271,16 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.7 — Deterministic home row navigation
+
+- Home DPAD up/down now moves row by row (section tiles, refresh
+  pills, Recently watched, dashboard shortcuts), landing on the
+  nearest card by horizontal centre. Pure geometry scoring let the
+  wide Programme guide pill beat the narrower recents cards, so
+  Down from "Refresh content" skipped Recently watched. An empty
+  recents row is skipped cleanly; up/down are symmetric in English
+  and Arabic RTL.
+
 ## Version 1.18.6 — Strong cyan player focus on every control
 
 - Player focus is no longer yellow: a vivid cyan/sky fill with a
