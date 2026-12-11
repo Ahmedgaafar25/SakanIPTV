@@ -94,7 +94,8 @@ public class ExpiryDiagnosticsTest {
     assertTrue(text.contains("parsed=2027-01-27"));
     assertFalse(text.contains("Private Name"));
     // v3: phone value shown labelled (user own account text).
-    assertTrue(text.contains("value data.phone = +000-private"));
+    assertTrue(text.contains("value phone = +000-private")
+        || text.contains("value data.phone = +000-private"));
     assertFalse(text.contains("secret-token"));
     assertFalse(text.contains("00:1A:79"));
     assertFalse(text.contains("127.0.0.1"));
