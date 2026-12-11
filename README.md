@@ -295,6 +295,9 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   selections keep relative order, edges are no-ops) and stay in select
   mode so the move can repeat; the single-category sheet's
   move up/down/top is unchanged.
+- Catalog header spacing: the section title (Live TV / Movies /
+  Series) now sits clear of the logo and SAKAN IPTV PLAYER name on TV
+  and mobile in both directions, with long titles truncating.
 - Header actions are distinct: the profile pill opens the account
   switcher, and the circular refresh icon now actually refreshes all
   sections' content in place (spinning while refreshing) instead of

@@ -76,6 +76,14 @@ const recentRule = css.match(/\.recent-card \{([^}]*)\}/)[1];
 assert(/position:\s*relative/.test(recentRule), "recent card positioned");
 assert(/overflow:\s*hidden/.test(recentRule), "recent card clips progress bar");
 assert(!css.includes("scrollbar-width: thin"), "no thin scrollbars anywhere");
+// Section title clears the logo/app name in the catalog header.
+assert(
+  css.includes("inset-inline-start: 16.5rem"),
+  "catalog title offset clears brand on TV",
+);
+const headRule = css.match(/\.catalog-head h1 \{([^}]*)\}/)[1];
+assert(/text-overflow:\s*ellipsis/.test(headRule), "long titles truncate");
+assert(/white-space:\s*nowrap/.test(headRule), "title stays one line");
 
 // Header: profile pill opens accounts; refresh icon refreshes content.
 b.d.querySelector("#welcomeButton").click();

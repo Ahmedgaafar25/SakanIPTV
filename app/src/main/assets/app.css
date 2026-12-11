@@ -414,7 +414,7 @@ html[lang="ar"] .header-back svg {
 .catalog-head {
   position: fixed;
   top: 0;
-  inset-inline-start: 14rem;
+  inset-inline-start: 16.5rem;
   inset-inline-end: 3%;
   height: 5.6rem;
   display: flex;
@@ -1556,7 +1556,7 @@ html:not([data-i18n-ready]) .app {
     height: 4.7rem;
   }
   .catalog-head {
-    inset-inline-start: 12rem;
+    inset-inline-start: 14rem;
   }
   .catalog-page .header-clock {
     inset-inline-end: 7.6rem;
@@ -1776,7 +1776,7 @@ html:not([data-i18n-ready]) .app {
     display: none;
   }
   .catalog-head {
-    inset-inline-start: 9.5rem;
+    inset-inline-start: 11rem;
     inset-inline-end: 0.7rem;
   }
   .catalog-head h1 {
