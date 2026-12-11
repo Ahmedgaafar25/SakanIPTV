@@ -283,9 +283,83 @@ final class SubscriptionExpiry {
    * a bare epoch is only accepted standalone or next to an expiry
    * keyword, in a plausible 2020-2035 range.
    */
+  // Month names as portals write them in free text: English full /
+  // abbreviated and Arabic (Gregorian + Levantine names).
+  private static final Map<String, Integer> MONTH_NAMES = new HashMap<>();
+
+  static {
+    String[][] months = {
+      {"january", "jan", "يناير", "كانون الثاني"},
+      {"february", "feb", "فبراير", "شباط"},
+      {"march", "mar", "مارس", "آذار", "اذار"},
+      {"april", "apr", "أبريل", "ابريل", "نيسان"},
+      {"may", "مايو", "أيار", "ايار"},
+      {"june", "jun", "يونيو", "حزيران"},
+      {"july", "jul", "يوليو", "تموز"},
+      {"august", "aug", "أغسطس", "اغسطس", "آب", "اب"},
+      {"september", "sep", "sept", "سبتمبر", "أيلول", "ايلول"},
+      {"october", "oct", "أكتوبر", "اكتوبر", "تشرين الأول", "تشرين الاول"},
+      {"november", "nov", "نوفمبر", "تشرين الثاني"},
+      {"december", "dec", "ديسمبر", "كانون الأول", "كانون الاول"}
+    };
+    for (int i = 0; i < months.length; i++)
+      for (String name : months[i]) MONTH_NAMES.put(name, i + 1);
+  }
+
+  /**
+   * Month-name date in free text, e.g. the real-portal phone value
+   * "January 27? 2027? 12:59 am" (? is a comma/encoding artifact),
+   * "27 January 2027", "Jan 27, 2027", "٢٧ يناير ٢٠٢٧".
+   */
+  private static SubscriptionExpiry parseMonthNameDate(String raw, TimeZone zone) {
+    StringBuilder normalized = new StringBuilder(raw.length());
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      if (c >= '\u0660' && c <= '\u0669') c = (char) ('0' + c - '\u0660');
+      else if (c >= '\u06F0' && c <= '\u06F9') c = (char) ('0' + c - '\u06F0');
+      normalized.append(c);
+    }
+    String text = normalized.toString();
+    String names = String.join("|", MONTH_NAMES.keySet());
+    // MonthName D[,] YYYY  /  D MonthName YYYY, separators , ? . - /
+    String sep = "[\\s,?.\\-/]{0,3}";
+    Matcher m =
+        Pattern.compile(
+                "(?i)(" + names + ")\\.?" + sep + "(\\d{1,2})(?:st|nd|rd|th)?" + sep + "(\\d{4})")
+            .matcher(text);
+    if (m.find())
+      return monthNameResult(m.group(1), m.group(2), m.group(3), zone);
+    m =
+        Pattern.compile(
+                "(?i)(\\d{1,2})(?:st|nd|rd|th)?" + sep + "(" + names + ")\\.?" + sep + "(\\d{4})")
+            .matcher(text);
+    if (m.find())
+      return monthNameResult(m.group(2), m.group(1), m.group(3), zone);
+    return unknown();
+  }
+
+  private static SubscriptionExpiry monthNameResult(
+      String monthName, String dayText, String yearText, TimeZone zone) {
+    Integer month = MONTH_NAMES.get(monthName.toLowerCase(Locale.ROOT));
+    if (month == null) return unknown();
+    int day = Integer.parseInt(dayText);
+    int year = Integer.parseInt(yearText);
+    if (year < 1970 || year > 2200 || day < 1 || day > 31) return unknown();
+    Calendar cal = Calendar.getInstance(zone == null ? TimeZone.getDefault() : zone);
+    cal.setLenient(false);
+    cal.clear();
+    cal.set(year, month - 1, 1, 0, 0, 0);
+    if (day > cal.getActualMaximum(Calendar.DAY_OF_MONTH)) return unknown();
+    cal.set(year, month - 1, day, 0, 0, 0);
+    long at = cal.getTimeInMillis();
+    return at > 0 ? new SubscriptionExpiry("dated", at) : unknown();
+  }
+
   static SubscriptionExpiry parseEmbeddedDate(String raw, TimeZone zone) {
     if (raw == null) return unknown();
     String text = raw.trim();
+    SubscriptionExpiry monthName = parseMonthNameDate(text, zone);
+    if (!monthName.status.equals("unknown")) return monthName;
     String[] patterns = {
       "\\d{4}-\\d{1,2}-\\d{1,2}",
       "\\d{1,2}\\.\\d{1,2}\\.\\d{4}",
@@ -542,6 +616,10 @@ final class SubscriptionExpiry {
     for (String f : MAC_FIELDS) wanted.add(f);
     for (String f : DAY_FIELDS) wanted.add(f);
     wanted.add("exp_date");
+    // phone/comment often carry the expiry as free text; show their
+    // parse result too (value itself is shown by collectDateValues).
+    wanted.add("phone");
+    wanted.add("comment");
     JSONObject object = (JSONObject) payload;
     Iterator<String> keys = object.keys();
     while (keys.hasNext() && out.size() < 40) {
