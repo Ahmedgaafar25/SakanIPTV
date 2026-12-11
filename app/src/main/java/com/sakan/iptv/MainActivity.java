@@ -782,7 +782,7 @@ public class MainActivity extends Activity {
           if (account != null
               && Arrays.asList("live", "vod", "series").contains(kind)
               && !selected.isEmpty()
-              && Arrays.asList("hide", "lock", "unlock", "top").contains(bulkAction))
+              && Arrays.asList("hide", "lock", "unlock", "top", "up", "down").contains(bulkAction))
             bulkCategoryLayout(kind, bulkAction, selected, visible);
           break;
         }
@@ -1568,7 +1568,9 @@ public class MainActivity extends Activity {
   /** Applies one bulk action to many categories atomically. */
   private void bulkCategoryLayout(
       String kind, String action, List<String> selected, List<String> visible) {
-    if ((action.equals("hide") || action.equals("top")) && parental.manages()) {
+    if ((action.equals("hide") || action.equals("top") || action.equals("up")
+            || action.equals("down"))
+        && parental.manages()) {
       parental.require(() -> bulkCategoryLayout(kind, action, selected, visible));
       return;
     }
@@ -1606,6 +1608,26 @@ public class MainActivity extends Activity {
                   tr(
                       count + " categories moved to the top.",
                       "تم نقل " + count + " قسم للبداية."),
+                  0)
+              .show();
+          break;
+        }
+      case "up":
+      case "down":
+        {
+          // One step, staying in select mode so it can repeat; focus
+          // stays on the action button (no categoryFocus emit).
+          CatalogLayout value = layout(kind);
+          boolean moved =
+              value.moveAll(true, selected, visible, action.equals("up") ? -1 : 1);
+          saveLayout(kind, value);
+          Toast.makeText(
+                  this,
+                  moved
+                      ? action.equals("up")
+                          ? tr("Moved up.", "تم التحريك لفوق.")
+                          : tr("Moved down.", "تم التحريك لتحت.")
+                      : tr("Already at the edge.", "وصلت للحد بالفعل."),
                   0)
               .show();
           break;

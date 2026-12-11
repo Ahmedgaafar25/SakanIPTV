@@ -148,7 +148,7 @@ public class ProviderTest {
                   "{\"user_info\":{\"auth\":" + (blocked ? "0" : "1") + ",\"status\":\"Active\"}}";
           } else if (path.equals("/portal.php")) {
             String cookie = e.getRequestHeaders().getFirst("Cookie");
-            if (cookie == null || !cookie.contains("00%3A1A%3A79%3A11%3A22%3A33")) {
+            if (cookie == null || !cookie.contains("mac=00:1A:79:11:22:33")) {
               e.sendResponseHeaders(403, -1);
               e.close();
               return;

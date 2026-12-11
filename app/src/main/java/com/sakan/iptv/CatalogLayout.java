@@ -120,6 +120,40 @@ final class CatalogLayout {
     put(orderKey(categories), current);
   }
 
+  /**
+   * Moves every supplied id one step up (delta -1) or down (+1),
+   * preserving relative order of selected and unselected ids alike.
+   * Non-contiguous selections each step once; ids already at the edge
+   * stay put. Returns true when the order changed.
+   */
+  boolean moveAll(boolean categories, Collection<String> ids, Collection<String> available,
+      int delta) {
+    List<String> current = ordered(categories, available);
+    Set<String> selected = new HashSet<>(ids);
+    boolean changed = false;
+    if (delta < 0) {
+      for (int i = 1; i < current.size(); i++) {
+        if (selected.contains(current.get(i)) && !selected.contains(current.get(i - 1))) {
+          Collections.swap(current, i, i - 1);
+          changed = true;
+        }
+      }
+    } else if (delta > 0) {
+      for (int i = current.size() - 2; i >= 0; i--) {
+        if (selected.contains(current.get(i)) && !selected.contains(current.get(i + 1))) {
+          Collections.swap(current, i, i + 1);
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return false;
+    List<String> missing = values(orderKey(categories));
+    missing.removeAll(current);
+    current.addAll(missing);
+    put(orderKey(categories), current);
+    return true;
+  }
+
   void reset(boolean categories) {
     data.remove(orderKey(categories));
     data.remove(hiddenKey(categories));

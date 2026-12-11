@@ -135,10 +135,73 @@ const action = (b, a) => b.d.querySelector('[data-bulk-action="' + a + '"]');
   assert.deepEqual(b.bulk().at(-1)[1].action, "top");
   assert.deepEqual(b.bulk().at(-1)[1].categories, ["5", "3"]);
 
+  // 1.17.6: remote traversal list -> action bar -> list, and bulk
+  // move up/down staying in select mode.
+  const key = (k) =>
+    b.d.activeElement.dispatchEvent(
+      new b.w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }),
+    );
+  const order = () =>
+    [...b.d.querySelectorAll("[data-category]")].map((x) => x.dataset.category);
+  b.event("categorySelectMode", { kind: "series", category: "2" });
+  cat(b, "4").click();
+  cat(b, "5").focus();
+  key("ArrowDown");
+  assert.equal(
+    b.d.activeElement.dataset.bulkAction,
+    "all",
+    "Down from last category reaches action bar",
+  );
+  // Arabic RTL: ArrowLeft walks visually left = next action.
+  key("ArrowLeft");
+  assert.equal(b.d.activeElement.dataset.bulkAction, "hide", "Left walks bar");
+  key("ArrowRight");
+  assert.equal(b.d.activeElement.dataset.bulkAction, "all", "Right walks back");
+  key("ArrowUp");
+  assert.equal(
+    b.d.activeElement.dataset.category,
+    "5",
+    "Up returns to same category",
+  );
+  // Down through the list, then into the bar, walk to Move up, execute.
+  key("ArrowDown");
+  assert.equal(b.d.activeElement.dataset.bulkAction, "all");
+  for (let i = 0; i < 5; i++) key("ArrowLeft");
+  assert.equal(b.d.activeElement.dataset.bulkAction, "up", "walked to Move up");
+  const bulkBefore = b.bulk().length;
+  action(b, "up").click();
+  assert.equal(b.bulk().length, bulkBefore + 1, "move up dispatched");
+  assert.deepEqual(b.bulk().at(-1)[1].action, "up");
+  assert.deepEqual(b.bulk().at(-1)[1].categories, ["2", "4"]);
+  assert(bar(b), "still in select mode after move up");
+  assert.deepEqual(
+    order(),
+    ["2", "1", "4", "3", "5"],
+    "non-contiguous selection stepped up, relative order kept",
+  );
+  assert.equal(
+    b.d.activeElement.dataset.bulkAction,
+    "up",
+    "focus stays on Move up to repeat",
+  );
+  // Move back down.
+  action(b, "down").click();
+  assert.deepEqual(b.bulk().at(-1)[1].action, "down");
+  assert.deepEqual(order(), ["1", "2", "3", "4", "5"], "stepped back down");
+  assert(bar(b), "still in select mode after move down");
+  // Edge: selection already at top, Move up is a local no-op.
+  b.event("categorySelectMode", { kind: "series", category: "1" });
+  action(b, "up").click();
+  assert.deepEqual(order(), ["1", "2", "3", "4", "5"], "top edge no-op");
+  assert(bar(b), "mode kept at edge");
+  // Back still exits.
+  assert.equal(b.w.onNativeBack(), true);
+  assert(!bar(b), "back exits after moves");
+
   assert.deepEqual(b.errors, []);
   b.dom.window.close();
   console.log(
-    "Category select checks passed: enter/pre-select/toggle/select-all/cancel/back, bulk hide confirm+payload, lock/unlock/top payloads",
+    "Category select checks passed: enter/pre-select/toggle/select-all/cancel/back, bulk hide confirm+payload, lock/unlock/top payloads, DPAD list-bar-list traversal, bulk move up/down stay-in-mode",
   );
 })().catch((e) => {
   console.error(e);

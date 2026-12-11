@@ -287,6 +287,14 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   **Expiry date diagnostics**: which account endpoints responded and
   which field *names* they carried (never values, host, MAC or token),
   copyable for support.
+- Multi-select category mode is fully remote-navigable: Down from the
+  last category (or Down with nothing below in the poster pane) enters
+  the bottom action bar, Left/Right walk the actions, Up returns to
+  the same category, Back exits the mode. New **Move up / Move down**
+  bulk actions step the selected categories one place (non-contiguous
+  selections keep relative order, edges are no-ops) and stay in select
+  mode so the move can repeat; the single-category sheet's
+  move up/down/top is unchanged.
 - Header actions are distinct: the profile pill opens the account
   switcher, and the circular refresh icon now actually refreshes all
   sections' content in place (spinning while refreshing) instead of

@@ -544,6 +544,8 @@ function categorySelectBarHTML() {
     btn("lock", ar ? "قفل برمز" : "Lock with PIN", dis) +
     btn("unlock", ar ? "إلغاء القفل" : "Remove PIN lock", dis) +
     btn("top", ar ? "نقل للبداية" : "Move to top", dis) +
+    btn("up", ar ? "تحريك فوق" : "Move up", dis) +
+    btn("down", ar ? "تحريك تحت" : "Move down", dis) +
     btn("cancel", ar ? "إلغاء" : "Cancel") +
     "</div>"
   );
@@ -584,6 +586,38 @@ function bulkCategoryAction(action) {
     return;
   }
   if (!mode.selected.length) return;
+  if (action === "up" || action === "down") {
+    // Step-move the selection and stay in select mode to repeat it.
+    // Reorder locally for instant feedback; native persists the same
+    // order and the catalogue refresh confirms it.
+    const cats = state.categories[state.page] || [];
+    const selected = new Set(mode.selected);
+    const step = (i, j) => {
+      const tmp = cats[i];
+      cats[i] = cats[j];
+      cats[j] = tmp;
+    };
+    if (action === "up") {
+      for (let i = 1; i < cats.length; i++)
+        if (selected.has(cats[i].id) && !selected.has(cats[i - 1].id))
+          step(i, i - 1);
+    } else {
+      for (let i = cats.length - 2; i >= 0; i--)
+        if (selected.has(cats[i].id) && !selected.has(cats[i + 1].id))
+          step(i, i + 1);
+    }
+    call("categoryBulk", {
+      kind: mode.kind,
+      action,
+      categories: mode.selected.slice(),
+      visible: cats.map((c) => c.id).filter((id) => id !== "*"),
+    });
+    render();
+    document
+      .querySelector('[data-bulk-action="' + action + '"]')
+      ?.focus({ preventScroll: true });
+    return;
+  }
   const dispatch = () => {
     const selected = mode.selected.slice();
     call("categoryBulk", {
@@ -1494,6 +1528,7 @@ function focusIdentity(node) {
     "data-section-filter",
     "data-section",
     "data-refresh-kind",
+    "data-bulk-action",
     "data-page",
     "data-season",
   ])
@@ -3197,12 +3232,6 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const candidates = focusables();
-  if (!candidates.length) return;
-  e.preventDefault();
-  if (!candidates.includes(active)) {
-    candidates[0].focus();
-    return;
-  }
   const focusTargetEl = (el) => {
     el.focus({ preventScroll: true });
     el.scrollIntoView({
@@ -3211,6 +3240,74 @@ document.addEventListener("keydown", (e) => {
       behavior: "smooth",
     });
   };
+  // Multi-select mode: explicit remote path list -> action bar -> list.
+  // Geometric navigation stranded focus in the poster pane and the
+  // fixed bottom bar was effectively unreachable on TV.
+  const selectMode = categorySelectMode();
+  if (selectMode && !state.modal) {
+    const barButtons = [
+      ...document.querySelectorAll("[data-bulk-action]"),
+    ].filter((b) => !b.disabled);
+    const chips = [...document.querySelectorAll("[data-category]")];
+    if (active && active.dataset && active.dataset.bulkAction) {
+      e.preventDefault();
+      if (vertical) {
+        if (e.key === "ArrowUp") {
+          const back =
+            chips.find((c) => c.dataset.category === selectMode.returnCategory) ||
+            chips.find((c) => c.dataset.category === selectMode.selected[0]) ||
+            chips[0];
+          if (back) focusTargetEl(back);
+        }
+        return;
+      }
+      const at = barButtons.indexOf(active);
+      const rtl = document.documentElement.dir === "rtl";
+      const step = (e.key === "ArrowRight") === !rtl ? 1 : -1;
+      const next = barButtons[at + step];
+      if (next) focusTargetEl(next);
+      return;
+    }
+    if (active && active.dataset && active.dataset.category && vertical) {
+      const at = chips.indexOf(active);
+      const next = chips[at + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) {
+        e.preventDefault();
+        focusTargetEl(next);
+        return;
+      }
+      if (e.key === "ArrowDown" && barButtons.length) {
+        e.preventDefault();
+        selectMode.returnCategory = active.dataset.category;
+        focusTargetEl(barButtons[0]);
+        return;
+      }
+      // ArrowUp on the first chip falls through to the header.
+    } else if (e.key === "ArrowDown" && barButtons.length) {
+      // From the channel/poster pane: Down with nothing below enters
+      // the action bar instead of stranding focus.
+      const a = active.getBoundingClientRect();
+      const below = candidates.some(
+        (c) =>
+          c !== active &&
+          !(c.dataset && c.dataset.bulkAction) &&
+          c.getBoundingClientRect().top > a.bottom + 4,
+      );
+      if (!below) {
+        e.preventDefault();
+        if (!selectMode.returnCategory)
+          selectMode.returnCategory = selectMode.selected[0];
+        focusTargetEl(barButtons[0]);
+        return;
+      }
+    }
+  }
+  if (!candidates.length) return;
+  e.preventDefault();
+  if (!candidates.includes(active)) {
+    candidates[0].focus();
+    return;
+  }
   // Inside a modal, Up/Down follow DOM order: every control (selects and
   // checkboxes included) is reachable in a predictable sequence and the
   // modal scrolls with focus.

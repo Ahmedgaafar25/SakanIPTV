@@ -117,6 +117,28 @@ public class ViewingOptionsTest {
   }
 
   @Test
+  public void bulkStepMovePreservesRelativeOrderAndEdges() {
+    CatalogLayout l = new CatalogLayout("{}");
+    List<String> cats = Arrays.asList("a", "b", "c", "d", "e");
+    // Non-contiguous selection steps up once each.
+    assertTrue(l.moveAll(true, Arrays.asList("d", "b"), cats, -1));
+    assertEquals(Arrays.asList("b", "a", "d", "c", "e"), l.ordered(true, cats));
+    // And back down.
+    assertTrue(l.moveAll(true, Arrays.asList("b", "d"), cats, 1));
+    assertEquals(Arrays.asList("a", "b", "c", "d", "e"), l.ordered(true, cats));
+    // Contiguous block moves as a block.
+    assertTrue(l.moveAll(true, Arrays.asList("c", "d"), cats, -1));
+    assertEquals(Arrays.asList("a", "c", "d", "b", "e"), l.ordered(true, cats));
+    // Edges are no-ops.
+    assertFalse(l.moveAll(true, Arrays.asList("a"), cats, -1));
+    assertFalse(l.moveAll(true, Arrays.asList("e"), cats, 1));
+    assertEquals(Arrays.asList("a", "c", "d", "b", "e"), l.ordered(true, cats));
+    // Persisted order survives a reload.
+    CatalogLayout restored = new CatalogLayout(l.toString());
+    assertEquals(Arrays.asList("a", "c", "d", "b", "e"), restored.ordered(true, cats));
+  }
+
+  @Test
   public void damagedSettingsAndDuplicateIdsDoNotLoseNewProviderItems() {
     CatalogLayout damaged = new CatalogLayout("not json");
     assertEquals(Arrays.asList("a", "b"), damaged.ordered(true, Arrays.asList("a", "b")));
