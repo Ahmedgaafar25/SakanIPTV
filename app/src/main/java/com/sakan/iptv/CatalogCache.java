@@ -22,11 +22,22 @@ final class CatalogCache {
     final long savedAt;
     final LinkedHashMap<String, String> categories;
     final List<Provider.Item> items;
+    /** False for partial lists (and pre-flag entries): missing categories are unknown, not 0. */
+    final boolean complete;
 
     Entry(long savedAt, LinkedHashMap<String, String> categories, List<Provider.Item> items) {
+      this(savedAt, categories, items, false);
+    }
+
+    Entry(
+        long savedAt,
+        LinkedHashMap<String, String> categories,
+        List<Provider.Item> items,
+        boolean complete) {
       this.savedAt = savedAt;
       this.categories = categories;
       this.items = items;
+      this.complete = complete;
     }
 
     boolean fresh(long now) {
@@ -79,7 +90,8 @@ final class CatalogCache {
           if (row != null) items.add(Provider.restored(row));
         }
       if (items.isEmpty()) return null;
-      return new Entry(root.optLong("savedAt", 0), categories, items);
+      return new Entry(
+          root.optLong("savedAt", 0), categories, items, root.optBoolean("complete", false));
     } catch (Exception e) {
       return null;
     }
@@ -91,10 +103,22 @@ final class CatalogCache {
       String category,
       LinkedHashMap<String, String> categories,
       List<Provider.Item> items) {
+    write(accountKey, kind, category, categories, items, false);
+  }
+
+  void write(
+      String accountKey,
+      String kind,
+      String category,
+      LinkedHashMap<String, String> categories,
+      List<Provider.Item> items,
+      boolean complete) {
     if (items == null || items.isEmpty()) return;
     try {
       JSONObject root = new JSONObject();
-      root.put("savedAt", System.currentTimeMillis()).put("kind", kind);
+      root.put("savedAt", System.currentTimeMillis())
+          .put("kind", kind)
+          .put("complete", complete);
       JSONArray cats = new JSONArray();
       if (categories != null)
         for (Map.Entry<String, String> c : categories.entrySet())
