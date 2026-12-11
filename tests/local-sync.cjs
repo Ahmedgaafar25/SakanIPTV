@@ -27,37 +27,20 @@ function boot(deviceMode) {
   return { w, d, calls, errors };
 }
 
-// TV: show-QR is the first/default sync action, scan is also available.
+// TV has no camera: ONLY show-QR. Phone: ONLY scan-QR.
 {
   const { d, calls } = boot('tv');
-  const show = d.querySelector('#syncShowQr');
-  const scan = d.querySelector('#syncScanQr');
-  assert(show, 'show QR button present on TV');
-  assert(scan, 'scan QR button present on TV');
-  assert(
-    show.compareDocumentPosition(scan) & 4,
-    'TV lists show-QR before scan-QR',
-  );
-  show.click();
+  assert(d.querySelector('#syncShowQr'), 'show QR button present on TV');
+  assert(!d.querySelector('#syncScanQr'), 'no scan QR button on TV');
+  d.querySelector('#syncShowQr').click();
   assert(calls.some((c) => c[0] === 'syncShowQr'), 'syncShowQr dispatched');
-  scan.click();
-  assert(calls.some((c) => c[0] === 'syncScanQr'), 'syncScanQr dispatched');
 }
-
-// Phone: scan-QR is first/default, show-QR still available.
 {
   const { d, calls } = boot('mobile');
-  const show = d.querySelector('#syncShowQr');
-  const scan = d.querySelector('#syncScanQr');
-  assert(show && scan, 'both sync buttons present on phone');
-  assert(
-    scan.compareDocumentPosition(show) & 4,
-    'phone lists scan-QR before show-QR',
-  );
-  scan.click();
+  assert(d.querySelector('#syncScanQr'), 'scan QR button present on phone');
+  assert(!d.querySelector('#syncShowQr'), 'no show QR button on phone');
+  d.querySelector('#syncScanQr').click();
   assert(calls.some((c) => c[0] === 'syncScanQr'), 'syncScanQr dispatched on phone');
-  show.click();
-  assert(calls.some((c) => c[0] === 'syncShowQr'), 'syncShowQr dispatched on phone');
 }
 
 // 12-hour home clock formatting: midnight, noon, afternoon, ar + en.
@@ -74,6 +57,6 @@ function boot(deviceMode) {
   assert.equal(fmt(9, 7, false), '9:07 AM');
 }
 
-console.log('Local sync checks passed: settings QR actions, TV/phone default order, 12-hour clock');
+console.log('Local sync checks passed: TV show-QR only, phone scan-QR only, 12-hour clock');
 
 process.exit(0);
