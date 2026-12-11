@@ -104,6 +104,7 @@ public final class Provider {
   volatile SubscriptionExpiry expiry = SubscriptionExpiry.unknown();
   private volatile String lastTariffPlanId = "";
   private volatile String lastProfileId = "";
+  private volatile Object lastHandshake;
   private volatile String endpoint = "", token = "";
   private final LinkCache linkCache = new LinkCache();
   private final ThreadLocal<String> stage = new ThreadLocal<>();
@@ -472,6 +473,7 @@ public final class Provider {
       token = "";
       try {
         Object o = portal("stb", "handshake", "&token=");
+        lastHandshake = o;
         token = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
         if (token.isEmpty()) throw new Exception("البوابة لم ترجع رمز دخول");
         // Some portals already carry the expiry on the handshake reply.
@@ -550,6 +552,9 @@ public final class Provider {
       {"account_info", "get_subscription", ""},
       {"stb", "get_main_info", ""},
       {"stb", "get_account_info", ""},
+      {"account_info", "get_billing_info", ""},
+      {"billing", "get_billing_info", ""},
+      {"stb", "get_modules", ""},
       {"account_info", "get_profile", profileExtra()}
     };
   }
@@ -566,6 +571,25 @@ public final class Provider {
    */
   private JSONObject walkMacExpiry(boolean collect) {
     JSONArray report = new JSONArray();
+    if (collect && lastHandshake != null) {
+      // Diagnostics v3: handshake reply field names + date-like values
+      // (never the token itself — it is not a date/id field).
+      try {
+        report.put(
+            new JSONObject()
+                .put("endpoint", "stb/handshake (captured)")
+                .put("ok", true)
+                .put("fields", new JSONArray(SubscriptionExpiry.fieldNames(lastHandshake)))
+                .put(
+                    "expiryFields",
+                    new JSONArray(
+                        SubscriptionExpiry.expiryFieldShapes(lastHandshake, serverZone)))
+                .put("expiryFieldFound", SubscriptionExpiry.hasExpiryField(lastHandshake)));
+      } catch (Exception ignored) {
+      }
+      SubscriptionExpiry hs = SubscriptionExpiry.parseAny(lastHandshake, false, serverZone);
+      if (!hs.status.equals("unknown") && expiry.status.equals("unknown")) expiry = hs;
+    }
     for (String[] attempt : macExpiryAttempts()) {
       if (tryExpiryEndpoint(endpoint, attempt, "", collect ? report : null)) break;
     }
@@ -688,6 +712,7 @@ public final class Provider {
     synchronized (this) {
       try {
         Object o = portal("stb", "handshake", "&token=");
+        lastHandshake = o;
         String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
         if (!fresh.isEmpty()) token = fresh;
         SubscriptionExpiry handshakeExpiry = SubscriptionExpiry.parseAny(o, false, serverZone);
@@ -1349,6 +1374,7 @@ public final class Provider {
     synchronized (this) {
       try {
         Object o = portal("stb", "handshake", "&token=");
+        lastHandshake = o;
         String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
         if (!fresh.isEmpty()) token = fresh;
       } catch (Exception ignored) {
