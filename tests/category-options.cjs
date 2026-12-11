@@ -204,7 +204,8 @@ assert(
   /\.poster \.open-card:focus,[\s\S]*?outline: none/.test(tail),
   "inner poster button outline suppressed",
 );
-assert(tail.includes("#f5c542"), "dark theme keeps the yellow frame");
+assert(tail.includes("var(--focus)"), "dark theme keeps the electric-blue frame");
+assert(!tail.includes("#f5c542"), "no yellow focus left in web UI");
 // Regression: dark inner-button rules must outrank the earlier
 // html[data-theme="dark"] .open-card:focus / .poster .open-card:focus
 // rules that drew the second nested frame in 1.16.5.
