@@ -271,6 +271,22 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.6 — Strong cyan player focus on every control
+
+- Player focus is no longer yellow: a vivid cyan/sky fill with a
+  white ring inside a dark outline, scale and elevation, readable
+  over bright video in both themes.
+- Focus backgrounds are swapped directly on focus change (state
+  lists alone left some TV controls with no visible indicator), and
+  DPAD traversal is wired explicitly row by row — header buttons,
+  centre prev/rewind/play/forward/next icons, episode/channel row,
+  seek bar plus settings gear/fullscreen — so focus can reach every
+  control and lands on play/pause when controls appear on TV.
+- The seek bar gets cyan played/scrubber colours, a strong focus
+  ring, a big cyan-ring thumb highlight tracking the position,
+  and emphasised time labels; left/right scrub while it is
+  focused, up/down leave the row.
+
 ## Version 1.18.5 — MAC expiry month-name text in phone field
 
 - Diagnostics v3 solved it: the real portal's `get_main_info`
