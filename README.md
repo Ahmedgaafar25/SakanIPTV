@@ -271,6 +271,19 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.8 — One electric-blue focus identity
+
+- Focus colour unified app-wide to the user-chosen electric blue
+  gradient (#38bdf8 -> #0ea5e9, white ring): home cards/pills,
+  Recently watched, categories, settings, dialogs and every player
+  control. The yellow web focus and magenta-pink player focus are
+  gone; recents progress bars match the blue.
+- Player settings gear (bottom-right) removed. Audio track and
+  subtitles remain in the top overflow (⋮) menu.
+- Seek bar focus now enlarges and colours the thumb itself
+  (electric blue, white ring, exactly on the track) instead of an
+  overlay disc floating above it. No background wash.
+
 ## Version 1.18.7 — Deterministic home row navigation
 
 - Home DPAD up/down now moves row by row (section tiles, refresh
