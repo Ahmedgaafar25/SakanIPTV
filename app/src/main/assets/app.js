@@ -3351,6 +3351,13 @@ document.addEventListener("keydown", (e) => {
       let target = null;
       for (let r = rowAt + step; r >= 0 && r < rows.length; r += step) {
         if (!rows[r].length) continue; // e.g. no recents: skip cleanly
+        // Entering Recently watched always lands on its first card
+        // (leftmost in English, first in RTL order), not the nearest
+        // by centre, which dropped focus on the second card.
+        if (r === 2) {
+          target = rows[r][0];
+          break;
+        }
         const a = active.getBoundingClientRect(),
           ax = a.x + a.width / 2;
         target = rows[r].reduce((bestEl, el) => {
