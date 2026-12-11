@@ -72,7 +72,6 @@ public class MainActivity extends Activity {
   private LinearLayout playerChrome;
   private boolean consumeRevealKey = false;
   private LinearLayout channelBar;
-  private View seekThumbHighlight;
   private final Set<View> styledPlayerControls =
       Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
   private LinearLayout episodeBar;
@@ -1301,15 +1300,16 @@ public class MainActivity extends Activity {
     }
   }
 
-  // Player focus colour: vivid magenta-pink, deliberately distinct
-  // from the blue UI, with a white ring inside a dark outline, so it
-  // stays unmistakable over bright video in both themes. (Yellow and
-  // cyan were both rejected by the user.)
-  private static final int FOCUS_PINK = 0xffff2e88;
-  private static final int FOCUS_MAGENTA = 0xffc2188b;
+  // App-wide focus identity (user chose palette 1, electric blue):
+  // gradient #38bdf8 -> #0ea5e9 with a white ring inside a dark
+  // outline, matching the web UI --focus/--focus-deep tokens. One
+  // identity everywhere; yellow home focus and magenta-pink player
+  // focus were both removed.
+  private static final int FOCUS_BLUE = 0xff38bdf8;
+  private static final int FOCUS_BLUE_DEEP = 0xff0ea5e9;
   private static final int FOCUS_DARK = 0xff04121f;
 
-  /** Layered focus drawable: dark outline, white ring, pink fill. */
+  /** Layered focus drawable: dark outline, white ring, blue fill. */
   private android.graphics.drawable.Drawable playerFocusDrawable(boolean oval) {
     android.graphics.drawable.GradientDrawable outer =
         new android.graphics.drawable.GradientDrawable();
@@ -1320,7 +1320,7 @@ public class MainActivity extends Activity {
     android.graphics.drawable.GradientDrawable fill =
         new android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[] {FOCUS_PINK, FOCUS_MAGENTA});
+            new int[] {FOCUS_BLUE, FOCUS_BLUE_DEEP});
     if (oval) {
       outer.setShape(android.graphics.drawable.GradientDrawable.OVAL);
       ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
@@ -1354,9 +1354,9 @@ public class MainActivity extends Activity {
     for (int i = 0; i < 3; i++) {
       android.graphics.drawable.GradientDrawable shape =
           new android.graphics.drawable.GradientDrawable();
-      shape.setColor(i == 0 ? FOCUS_PINK : i == 1 ? 0xeead1457 : 0xb31c4358);
+      shape.setColor(i == 0 ? FOCUS_BLUE : i == 1 ? 0xee0284c7 : 0xb31c4358);
       shape.setCornerRadius(dp(6));
-      shape.setStroke(i == 0 ? dp(3) : dp(1), i == 0 ? Color.WHITE : i < 2 ? 0xffffb3d1 : 0x668bbbcf);
+      shape.setStroke(i == 0 ? dp(3) : dp(1), i == 0 ? Color.WHITE : i < 2 ? 0xff7dd3fc : 0x668bbbcf);
       background.addState(
           i == 0
               ? new int[] {android.R.attr.state_focused}
@@ -2876,9 +2876,11 @@ public class MainActivity extends Activity {
 
 
   /**
-   * Every player control gets the same unmistakable pink focus:
-   * centre ExoPlayer icons (prev/rewind/play/forward/next), settings
-   * gear, fullscreen, our top/bottom buttons and the seek bar.
+   * Every player control gets the same unmistakable electric-blue
+   * focus: centre ExoPlayer icons (prev/rewind/play/forward/next),
+   * fullscreen, our top/bottom buttons and the seek bar. The
+   * settings gear is removed (audio/subtitles live in the top
+   * overflow menu).
    * Backgrounds are swapped directly on focus change (state lists
    * alone did not reach some controls on TV), exactly one indicator,
    * and DPAD traversal is wired explicitly row by row.
@@ -2891,10 +2893,18 @@ public class MainActivity extends Activity {
 
   private void styleExoControllerFocus() {
     if (playerView == null) return;
+    // No settings gear bottom-right (user request): audio track and
+    // subtitles remain in the top overflow (playerMenu) button.
+    View gear = exoView("exo_settings");
+    if (gear != null) {
+      gear.setVisibility(View.GONE);
+      gear.setFocusable(false);
+      gear.setFocusableInTouchMode(false);
+    }
     String[] ids = {
       "exo_prev", "exo_rew", "exo_rew_with_amount", "exo_play_pause",
       "exo_play", "exo_pause", "exo_ffwd", "exo_ffwd_with_amount",
-      "exo_next", "exo_settings", "exo_fullscreen",
+      "exo_next", "exo_fullscreen",
       "exo_minimal_fullscreen", "exo_vr", "exo_shuffle",
       "exo_repeat_toggle", "exo_subtitle"
     };
@@ -2911,7 +2921,7 @@ public class MainActivity extends Activity {
       android.graphics.drawable.GradientDrawable pressed =
           new android.graphics.drawable.GradientDrawable();
       pressed.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-      pressed.setColor(0x66ff2e88);
+      pressed.setColor(0x6638bdf8);
       bg.addState(new int[] {android.R.attr.state_pressed}, pressed);
       bg.addState(new int[] {}, new android.graphics.drawable.ColorDrawable(0));
       control.setBackground(bg);
@@ -2943,16 +2953,18 @@ public class MainActivity extends Activity {
       styledPlayerControls.add(seek);
       seek.setFocusable(true);
       seek.setFocusableInTouchMode(true);
-      if (seek instanceof DefaultTimeBar) {
-        DefaultTimeBar bar = (DefaultTimeBar) seek;
-        bar.setPlayedColor(FOCUS_PINK);
+      final DefaultTimeBar bar =
+          seek instanceof DefaultTimeBar ? (DefaultTimeBar) seek : null;
+      if (bar != null) {
+        bar.setPlayedColor(FOCUS_BLUE);
         bar.setScrubberColor(Color.WHITE);
-        bar.setBufferedColor(0xffffb3d1);
+        bar.setBufferedColor(0xff7dd3fc);
         bar.setUnplayedColor(0x99ffffff);
       }
       // No background panel/rectangle wash around the seek bar (user
-      // asked to remove it): focus shows only on the thumb disc, a
-      // modestly thicker track and the time labels.
+      // asked to remove it) and no overlay disc floating over the
+      // thumb: focus enlarges and colours the thumb itself, with a
+      // modestly thicker track and emphasised time labels.
       seek.setBackground(new android.graphics.drawable.ColorDrawable(0));
       seek.setOnFocusChangeListener(
           (v, hasFocus) -> {
@@ -2963,11 +2975,11 @@ public class MainActivity extends Activity {
             for (String labelId : new String[] {"exo_position", "exo_duration"}) {
               View label = exoView(labelId);
               if (label instanceof TextView) {
-                ((TextView) label).setTextColor(hasFocus ? FOCUS_PINK : Color.WHITE);
+                ((TextView) label).setTextColor(hasFocus ? FOCUS_BLUE : Color.WHITE);
                 ((TextView) label).setTextSize(hasFocus ? 16 : 14);
               }
             }
-            updateSeekThumbHighlight(hasFocus);
+            styleSeekThumb(bar, hasFocus);
             if (hasFocus) scheduleControlsHide();
           });
     }
@@ -3005,7 +3017,7 @@ public class MainActivity extends Activity {
     rows.add(childButtons(episodeBar != null ? episodeBar : channelBar));
     rows.add(
         focusRow(
-            exoView("exo_progress"), exoView("exo_settings"),
+            exoView("exo_progress"),
             exoView("exo_fullscreen"), exoView("exo_minimal_fullscreen")));
     rows.removeIf(List::isEmpty);
     return rows;
@@ -3045,8 +3057,8 @@ public class MainActivity extends Activity {
       float bestDistance = Float.MAX_VALUE;
       for (View candidate : rows.get(targetRow)) {
         float distance = Math.abs(centreX(candidate) - centreX(focused));
-        // The seek bar spans its row; prefer it unless the gear is
-        // clearly nearer.
+        // The seek bar spans its row; prefer it unless fullscreen
+        // is clearly nearer.
         if (candidate == exoView("exo_progress")) distance *= 0.5f;
         if (distance < bestDistance) {
           bestDistance = distance;
@@ -3080,64 +3092,61 @@ public class MainActivity extends Activity {
   }
 
   /**
-   * Big pink-ring disc drawn over the seek bar thumb while the bar is
-   * focused, so the thumb itself (not just the bar background) is
-   * unmistakable vs the small white unfocused dot. Tracks playback
-   * position while visible.
+   * Focused seek thumb: the thumb itself grows and turns electric
+   * blue with a white ring, exactly on the track (the old overlay
+   * disc sat offset above the real thumb and looked wrong).
+   * DefaultTimeBar has no runtime scrubber-size/drawable setters,
+   * so its scrubber fields are adjusted reflectively with a colour
+   * fallback if that ever fails.
    */
-  private final Runnable seekThumbTick =
-      new Runnable() {
-        public void run() {
-          View seek = exoView("exo_progress");
-          if (seek == null || !seek.hasFocus() || seekThumbHighlight == null) return;
-          positionSeekThumbHighlight(seek);
-          main.postDelayed(this, 250);
-        }
-      };
-
-  private void updateSeekThumbHighlight(boolean seekFocused) {
-    if (playerStage == null) return;
-    if (seekThumbHighlight == null) {
-      seekThumbHighlight = new View(this);
-      seekThumbHighlight.setBackground(playerFocusDrawable(true));
-      seekThumbHighlight.setElevation(dp(12));
-      seekThumbHighlight.setVisibility(View.GONE);
-      playerStage.addView(
-          seekThumbHighlight, new FrameLayout.LayoutParams(dp(30), dp(30)));
-    }
-    main.removeCallbacks(seekThumbTick);
-    if (seekFocused) {
-      View seek = exoView("exo_progress");
-      if (seek != null) positionSeekThumbHighlight(seek);
-      seekThumbHighlight.setVisibility(View.VISIBLE);
-      seekThumbHighlight.bringToFront();
-      main.postDelayed(seekThumbTick, 250);
-    } else {
-      seekThumbHighlight.setVisibility(View.GONE);
-    }
+  private void styleSeekThumb(DefaultTimeBar bar, boolean focused) {
+    if (bar == null) return;
+    bar.setScrubberColor(focused ? FOCUS_BLUE : Color.WHITE);
+    setTimeBarField(bar, "scrubberEnabledSize", dp(focused ? 22 : 12));
+    setTimeBarField(bar, "scrubberDraggedSize", dp(focused ? 26 : 16));
+    setTimeBarField(
+        bar, "scrubberDrawable", focused ? seekThumbDrawable() : null);
+    bar.invalidate();
   }
 
-  private void positionSeekThumbHighlight(View seek) {
-    if (seekThumbHighlight == null || playerStage == null) return;
-    long duration = player == null ? 0 : player.getDuration();
-    long position = player == null ? 0 : player.getCurrentPosition();
-    float fraction =
-        duration > 0 ? Math.max(0f, Math.min(1f, (float) position / duration)) : 0f;
-    int[] seekAt = new int[2];
-    int[] stageAt = new int[2];
-    seek.getLocationOnScreen(seekAt);
-    playerStage.getLocationOnScreen(stageAt);
-    int size = dp(30);
-    float x = seekAt[0] - stageAt[0] + fraction * seek.getWidth() - size / 2f;
-    float y = seekAt[1] - stageAt[1] + seek.getHeight() / 2f - size / 2f;
-    seekThumbHighlight.setX(x);
-    seekThumbHighlight.setY(y);
+  /** Blue thumb with a white ring and dark outline, drawn by the bar. */
+  private android.graphics.drawable.Drawable seekThumbDrawable() {
+    android.graphics.drawable.GradientDrawable outer =
+        new android.graphics.drawable.GradientDrawable();
+    outer.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+    outer.setColor(FOCUS_DARK);
+    android.graphics.drawable.GradientDrawable ring =
+        new android.graphics.drawable.GradientDrawable();
+    ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+    ring.setColor(Color.WHITE);
+    android.graphics.drawable.GradientDrawable fill =
+        new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] {FOCUS_BLUE, FOCUS_BLUE_DEEP});
+    fill.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+    android.graphics.drawable.LayerDrawable layers =
+        new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[] {outer, ring, fill});
+    layers.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
+    layers.setLayerInset(2, dp(4), dp(4), dp(4), dp(4));
+    return layers;
+  }
+
+  private void setTimeBarField(DefaultTimeBar bar, String name, Object value) {
+    try {
+      java.lang.reflect.Field field =
+          DefaultTimeBar.class.getDeclaredField(name);
+      field.setAccessible(true);
+      field.set(bar, value);
+    } catch (Exception ignored) {
+      // Colour change above still marks the focused thumb.
+    }
   }
 
   /**
    * Explicit DPAD wiring so focus can reach every control and never
    * gets lost on the invisible PlayerView: header row, centre icons,
-   * episode/channel row, then seek bar + gear/fullscreen. Left/right
+   * episode/channel row, then seek bar + fullscreen. Left/right
    * move within a row (the seek bar scrubs with left/right while
    * focused, handled by DefaultTimeBar itself); up/down move to the
    * nearest column in the adjacent row.
@@ -3164,7 +3173,7 @@ public class MainActivity extends Activity {
 
   private int nearestInRow(List<View> target, int index, int sourceSize) {
     // The seek bar spans most of its row: land on it from anywhere
-    // except the last column, which goes to the gear/fullscreen.
+    // except the last column, which goes to fullscreen.
     if (target.get(0) == exoView("exo_progress") && sourceSize > 1) {
       View v = index < sourceSize - 1 ? target.get(0) : target.get(target.size() - 1);
       if (v.getId() == View.NO_ID) v.setId(View.generateViewId());
