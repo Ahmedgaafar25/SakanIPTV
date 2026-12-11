@@ -24,16 +24,20 @@ final class SyncEngine {
   interface Listener {
     String deviceName();
 
-    JSONObject summary() throws Exception;
+    /** This device's servers for matching/picking: name, mode, identity hash, active. */
+    org.json.JSONArray accountsInfo() throws Exception;
 
-    /** Encrypted backup envelope of this device, keyed by the pairing secret. */
-    String createEnvelope(String secret) throws Exception;
+    /**
+     * Encrypted per-account sync envelope, keyed by the pairing secret. The request names the
+     * chosen server by identity hash and whether global settings were opted in.
+     */
+    String createEnvelope(String secret, JSONObject request) throws Exception;
 
     /** Blocks until the user confirms receiving the peer's data (replace warning + summary). */
     boolean confirmReceive(String peerName, JSONObject summary);
 
-    /** Blocks until the user confirms sending this device's data to the peer. */
-    boolean confirmSend(String peerName);
+    /** Blocks until the user confirms sending the requested server's data to the peer. */
+    boolean confirmSend(String peerName, JSONObject request);
 
     /** Applies a decrypted backup payload on this device. */
     void applyPayload(JSONObject payload) throws Exception;
@@ -146,7 +150,7 @@ final class SyncEngine {
                 .put("ok", true)
                 .put("syncVersion", SyncPairing.VERSION)
                 .put("name", listener.deviceName())
-                .put("summary", listener.summary()));
+                .put("accounts", listener.accountsInfo()));
         return;
       }
       if (request.path.equals("/push")) {
@@ -174,7 +178,7 @@ final class SyncEngine {
           stop();
           return;
         }
-        if (!"sakan-backup-payload".equals(payload.optString("format"))
+        if (!AccountSync.FORMAT.equals(payload.optString("format"))
             || payload.optInt("version", 0) != 1) {
           respond(socket, 422, new JSONObject().put("error", "version"));
           listener.status("error", peer);
@@ -194,7 +198,7 @@ final class SyncEngine {
           return;
         }
         listener.status("confirming", peer);
-        if (!listener.confirmSend(peer)) {
+        if (!listener.confirmSend(peer, body)) {
           respond(socket, 403, new JSONObject().put("error", "rejected"));
           listener.status("rejected", peer);
           stop();
@@ -205,8 +209,7 @@ final class SyncEngine {
             200,
             new JSONObject()
                 .put("ok", true)
-                .put("summary", listener.summary())
-                .put("envelope", listener.createEnvelope(secret)));
+                .put("envelope", listener.createEnvelope(secret, body)));
         listener.status("done", peer);
         stop();
         return;
@@ -257,9 +260,24 @@ final class SyncEngine {
         180000);
   }
 
-  JSONObject pull(String host, int port, String secret, String name) throws Exception {
+  JSONObject pull(
+      String host,
+      int port,
+      String secret,
+      String name,
+      String identityHash,
+      boolean includeSettings)
+      throws Exception {
     return post(
-        host, port, "/pull", new JSONObject().put("secret", secret).put("name", name), 180000);
+        host,
+        port,
+        "/pull",
+        new JSONObject()
+            .put("secret", secret)
+            .put("name", name)
+            .put("identityHash", identityHash)
+            .put("includeSettings", includeSettings),
+        180000);
   }
 
   void cancelClient() {

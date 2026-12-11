@@ -278,11 +278,15 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   **Scan QR** (مسح QR) and point the camera at the TV. Both devices must be
   on the same Wi-Fi; there is no cloud account.
 - After pairing, the phone asks the direction first — **from phone to TV**
-  or **from TV to phone** — and the receiving device shows a summary
-  (accounts, favorites, history, resume points) and must confirm before
-  anything is replaced. Sync transfers the same data as the encrypted
-  backup: accounts, favorites, history/resume, hidden/locked category
-  layout and settings, replacing the receiver's data like a backup restore.
+  or **from TV to phone** — then which single server to sync (default: the
+  active one) when the sender has several. Sync is per server only:
+  accounts match by type + host + username/MAC, and only that server's
+  favorites, history/resume, hidden/locked categories and organisation
+  move. The receiving device shows a summary naming the server profile
+  and must confirm first; if that server is not on the receiver yet, only
+  that one account is added. Other servers on the receiver are never
+  touched. Global settings (theme, language, buffering, PIN) sync only
+  when the user opts in separately; the default is off.
 - The QR code carries a one-time random token and expires in 5 minutes;
   the TV runs a temporary local server only while the sync screen is open
   and stops after one transfer, cancel, or expiry. The payload crosses the

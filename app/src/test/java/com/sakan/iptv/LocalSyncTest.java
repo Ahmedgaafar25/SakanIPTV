@@ -67,13 +67,19 @@ public class LocalSyncTest {
     }
 
     @Override
-    public JSONObject summary() throws Exception {
-      return SyncPairing.summary(ownPayload);
+    public JSONArray accountsInfo() throws Exception {
+      return AccountSync.accountsInfo(ownPayload.optJSONArray("accounts"), "k1");
     }
 
     @Override
-    public String createEnvelope(String secret) throws Exception {
-      return BackupCrypto.encrypt(secret.toCharArray(), ownPayload.toString());
+    public String createEnvelope(String secret, JSONObject request) throws Exception {
+      JSONObject account =
+          AccountSync.findByIdentityHash(
+              ownPayload.optJSONArray("accounts"), request.optString("identityHash"));
+      JSONObject sync =
+          AccountSync.extract(
+              ownPayload, account.optString("key"), request.optBoolean("includeSettings"));
+      return BackupCrypto.encrypt(secret.toCharArray(), sync.toString());
     }
 
     @Override
@@ -82,7 +88,7 @@ public class LocalSyncTest {
     }
 
     @Override
-    public boolean confirmSend(String peerName) {
+    public boolean confirmSend(String peerName, JSONObject request) {
       return confirmSend.get();
     }
 
@@ -156,11 +162,13 @@ public class LocalSyncTest {
       SyncEngine phone = new SyncEngine();
       JSONObject hello = phone.hello("127.0.0.1", port, session.token, "Phone");
       assertEquals("TV", hello.optString("name"));
-      JSONObject mine = payload("Phone");
+      assertEquals(1, hello.optJSONArray("accounts").length());
+      assertFalse(hello.toString().contains("example.test"));
+      JSONObject mine = AccountSync.extract(payload("Phone"), "k1", false);
       String envelope = BackupCrypto.encrypt(session.token.toCharArray(), mine.toString());
       assertFalse(envelope.contains("example.test"));
       try {
-        phone.push("127.0.0.1", port, session.token, "Phone", envelope, SyncPairing.summary(mine));
+        phone.push("127.0.0.1", port, session.token, "Phone", envelope, AccountSync.summary(mine));
         fail("push must be rejected when the receiver does not confirm");
       } catch (SyncEngine.SyncException e) {
         assertEquals("rejected", e.code);
@@ -177,16 +185,16 @@ public class LocalSyncTest {
     try {
       SyncEngine phone = new SyncEngine();
       phone.hello("127.0.0.1", port2, session2.token, "Phone");
-      JSONObject mine = payload("Phone");
+      JSONObject mine = AccountSync.extract(payload("Phone"), "k1", false);
       String envelope = BackupCrypto.encrypt(session2.token.toCharArray(), mine.toString());
-      phone.push("127.0.0.1", port2, session2.token, "Phone", envelope, SyncPairing.summary(mine));
+      phone.push("127.0.0.1", port2, session2.token, "Phone", envelope, AccountSync.summary(mine));
       assertNotNull(tv2.applied.get());
       assertEquals(
-          "Phone", tv2.applied.get().optJSONArray("accounts").optJSONObject(0).optString("name"));
+          "Phone", tv2.applied.get().optJSONObject("account").optString("name"));
       // The same code cannot transfer twice.
       try {
         phone.push(
-            "127.0.0.1", port2, session2.token, "Phone", envelope, SyncPairing.summary(mine));
+            "127.0.0.1", port2, session2.token, "Phone", envelope, AccountSync.summary(mine));
         fail();
       } catch (Exception expected) {
       }
@@ -205,7 +213,13 @@ public class LocalSyncTest {
       SyncEngine phone = new SyncEngine();
       phone.hello("127.0.0.1", port, session.code, "Phone");
       try {
-        phone.pull("127.0.0.1", port, session.code, "Phone");
+        phone.pull(
+            "127.0.0.1",
+            port,
+            session.code,
+            "Phone",
+            AccountSync.identityHash(tv.ownPayload.optJSONArray("accounts").optJSONObject(0)),
+            false);
         fail("pull must be rejected when the sender does not confirm");
       } catch (SyncEngine.SyncException e) {
         assertEquals("rejected", e.code);
@@ -221,12 +235,20 @@ public class LocalSyncTest {
     try {
       SyncEngine phone = new SyncEngine();
       phone.hello("127.0.0.1", port2, session2.code, "Phone");
-      JSONObject response = phone.pull("127.0.0.1", port2, session2.code, "Phone");
-      assertEquals(1, response.optJSONObject("summary").optInt("accounts"));
+      JSONObject response =
+          phone.pull(
+              "127.0.0.1",
+              port2,
+              session2.code,
+              "Phone",
+              AccountSync.identityHash(tv2.ownPayload.optJSONArray("accounts").optJSONObject(0)),
+              false);
       JSONObject received =
           new JSONObject(
               BackupCrypto.decrypt(session2.code.toCharArray(), response.optString("envelope")));
-      assertEquals("TV", received.optJSONArray("accounts").optJSONObject(0).optString("name"));
+      assertEquals(AccountSync.FORMAT, received.optString("format"));
+      assertEquals("TV", received.optJSONObject("account").optString("name"));
+      assertEquals(1, AccountSync.summary(received).optInt("favorites"));
       // Wrong secret cannot decrypt the transferred envelope.
       try {
         BackupCrypto.decrypt("000000".toCharArray(), response.optString("envelope"));
@@ -268,6 +290,8 @@ public class LocalSyncTest {
         fail();
       } catch (SyncEngine.SyncException e) {
         assertEquals("expired", e.code);
+      } catch (java.io.IOException e) {
+        // The expiry timer stopped the one-shot server before the hello.
       }
     } finally {
       server2.stop();

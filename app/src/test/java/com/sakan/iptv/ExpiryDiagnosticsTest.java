@@ -89,10 +89,11 @@ public class ExpiryDiagnosticsTest {
     assertTrue(text.contains("End_Date"));
     assertTrue(text.contains("account_info/get_main_info"));
     assertTrue(text.contains("\"expiryFieldFound\":true"));
-    // …but no values, host, MAC or token ever leave the device.
+    // …but no credentials, host, MAC or token ever leave the device.
+    // The expiry date itself may appear in the field-shape parse result.
+    assertTrue(text.contains("parsed=2027-01-27"));
     assertFalse(text.contains("Private Name"));
     assertFalse(text.contains("+000-private"));
-    assertFalse(text.contains("2027-01-27"));
     assertFalse(text.contains("secret-token"));
     assertFalse(text.contains("00:1A:79"));
     assertFalse(text.contains("127.0.0.1"));

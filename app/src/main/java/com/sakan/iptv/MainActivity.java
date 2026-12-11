@@ -4526,6 +4526,8 @@ public class MainActivity extends Activity {
   }
 
   // ---- Local sync phone/TV over the same Wi-Fi via QR (1.18.0) ----
+  // Per-server scope: only the chosen server account's data moves, matched
+  // by identity on the receiver; other servers are never touched.
 
   private String syncDeviceName() {
     String name = "";
@@ -4570,23 +4572,42 @@ public class MainActivity extends Activity {
 
   private String syncSummaryText(JSONObject summary) {
     if (summary == null) summary = new JSONObject();
+    String name = summary.optString("accountName");
+    boolean exists =
+        AccountSync.findByIdentityHash(accounts, summary.optString("identityHash")) != null;
     return tr(
-        "Accounts: "
-            + summary.optInt("accounts")
-            + " · Favorites: "
+        "Server: "
+            + name
+            + "\nFavorites: "
             + summary.optInt("favorites")
             + " · History entries: "
             + summary.optInt("history")
             + " · Resume points: "
-            + summary.optInt("progress"),
-        "الحسابات: "
-            + summary.optInt("accounts")
-            + " · المفضلة: "
+            + summary.optInt("progress")
+            + "\n"
+            + (exists
+                ? "This server already exists on this device; only its data will be replaced."
+                : "This server is not on this device yet; only this one account will be added.")
+            + "\nOther servers on this device will not be touched."
+            + (summary.optBoolean("includeSettings")
+                ? "\nGlobal settings are included."
+                : "\nGlobal settings are not included."),
+        "السيرفر: "
+            + name
+            + "\nالمفضلة: "
             + summary.optInt("favorites")
             + " · عناصر آخر المشاهدات: "
             + summary.optInt("history")
             + " · نقاط الاستكمال: "
-            + summary.optInt("progress"));
+            + summary.optInt("progress")
+            + "\n"
+            + (exists
+                ? "السيرفر ده موجود أصلًا على هذا الجهاز؛ بياناته بس هي اللي هتتستبدل."
+                : "السيرفر ده مش موجود على هذا الجهاز؛ الحساب ده بس هو اللي هيتضاف.")
+            + "\nباقي السيرفرات على هذا الجهاز مش هتتلمس."
+            + (summary.optBoolean("includeSettings")
+                ? "\nالإعدادات العامة مشمولة."
+                : "\nالإعدادات العامة غير مشمولة."));
   }
 
   private void closeSyncDialog() {
@@ -4678,6 +4699,59 @@ public class MainActivity extends Activity {
     return answer[0];
   }
 
+  private interface SyncChoice {
+    void chosen(int index, boolean includeSettings);
+  }
+
+  /**
+   * Picks which single server to sync (default: the active one) and whether global settings are
+   * included (default off). Options carry a display label only.
+   */
+  private void chooseSyncServer(String title, List<String> labels, int defaultIndex,
+      SyncChoice choice) {
+    LinearLayout layout = new LinearLayout(this);
+    layout.setOrientation(LinearLayout.VERTICAL);
+    layout.setPadding(dp(24), dp(8), dp(24), 0);
+    TextView note = new TextView(this);
+    note.setText(
+        tr(
+            "Sync works per server: only the chosen server's favorites, history and"
+                + " organisation move. Other servers stay untouched.",
+            "المزامنة بتتم لكل سيرفر لوحده: مفضلة وآخر مشاهدات وتنظيم السيرفر المختار بس هما"
+                + " اللي بيتنقلوا. باقي السيرفرات مش هتتلمس."));
+    layout.addView(note);
+    RadioGroup group = new RadioGroup(this);
+    for (int i = 0; i < labels.size(); i++) {
+      RadioButton button = new RadioButton(this);
+      button.setText(labels.get(i));
+      button.setId(i + 1);
+      button.setTextSize(16);
+      group.addView(button);
+    }
+    group.check(Math.max(0, Math.min(defaultIndex, labels.size() - 1)) + 1);
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(group);
+    layout.addView(scroll);
+    CheckBox settings = new CheckBox(this);
+    settings.setText(
+        tr(
+            "Also sync global settings (theme, language, buffering, PIN)",
+            "مزامنة الإعدادات العامة أيضًا (المظهر، اللغة، التخزين المؤقت، الرقم السري)"));
+    settings.setChecked(false);
+    layout.addView(settings);
+    closeSyncDialog();
+    syncDialog =
+        new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(layout)
+            .setCancelable(false)
+            .setPositiveButton(
+                tr("Sync", "مزامنة"),
+                (d, w) -> choice.chosen(group.getCheckedRadioButtonId() - 1, settings.isChecked()))
+            .setNegativeButton(tr("Cancel", "إلغاء"), null)
+            .show();
+  }
+
   private SyncEngine.Listener syncListener() {
     return new SyncEngine.Listener() {
       @Override
@@ -4686,13 +4760,23 @@ public class MainActivity extends Activity {
       }
 
       @Override
-      public JSONObject summary() throws Exception {
-        return SyncPairing.summary(backupPayload());
+      public JSONArray accountsInfo() throws Exception {
+        String active = accountKey();
+        if (active.isEmpty()) active = prefs().getString("selected", "");
+        return AccountSync.accountsInfo(accounts, active);
       }
 
       @Override
-      public String createEnvelope(String secret) throws Exception {
-        return BackupCrypto.encrypt(secret.toCharArray(), backupPayload().toString());
+      public String createEnvelope(String secret, JSONObject request) throws Exception {
+        JSONObject account =
+            AccountSync.findByIdentityHash(accounts, request.optString("identityHash"));
+        if (account == null) throw new Exception("account not found");
+        JSONObject payload =
+            AccountSync.extract(
+                backupPayload(),
+                account.optString("key"),
+                request.optBoolean("includeSettings"));
+        return BackupCrypto.encrypt(secret.toCharArray(), payload.toString());
       }
 
       @Override
@@ -4701,17 +4785,10 @@ public class MainActivity extends Activity {
             confirmSyncDialog(
                 tr("Receive sync data?", "استقبال بيانات المزامنة؟"),
                 tr(
-                    peerName
-                        + " wants to sync to this device.\n"
-                        + syncSummaryText(summary)
-                        + "\n\nThis replaces the accounts, favorites, history and settings"
-                        + " currently on this device.",
-                    peerName
-                        + " عاوز يزامن إلى هذا الجهاز.\n"
-                        + syncSummaryText(summary)
-                        + "\n\nده هيستبدل الحسابات والمفضلة وآخر المشاهدات والإعدادات الموجودة"
-                        + " حاليًا على هذا الجهاز."),
-                tr("Replace and sync", "استبدال ومزامنة"));
+                    peerName + " wants to sync one server to this device.\n",
+                    peerName + " عاوز يزامن سيرفر واحد إلى هذا الجهاز.\n")
+                    + syncSummaryText(summary),
+                tr("Sync this server", "مزامنة هذا السيرفر"));
         if (ok)
           showSyncProgress(
               tr("Syncing… keep both devices on the same Wi-Fi.", "جارٍ المزامنة… خلي الجهازين على نفس الواي فاي."),
@@ -4720,21 +4797,28 @@ public class MainActivity extends Activity {
       }
 
       @Override
-      public boolean confirmSend(String peerName) {
+      public boolean confirmSend(String peerName, JSONObject request) {
+        JSONObject account =
+            AccountSync.findByIdentityHash(accounts, request.optString("identityHash"));
+        if (account == null) return false;
         boolean ok =
             confirmSyncDialog(
                 tr("Send sync data?", "إرسال بيانات المزامنة؟"),
                 tr(
                     peerName
-                        + " wants to receive this device's accounts, favorites, history and"
-                        + " settings. The data on "
-                        + peerName
-                        + " will be replaced.",
+                        + " wants this server's data: "
+                        + account.optString("name")
+                        + "\nOnly this server's favorites, history and organisation will be sent"
+                        + (request.optBoolean("includeSettings")
+                            ? ", plus global settings."
+                            : ". Global settings are not included."),
                     peerName
-                        + " عاوز يستقبل حسابات ومفضلة وآخر مشاهدات وإعدادات هذا الجهاز."
-                        + " البيانات الموجودة على "
-                        + peerName
-                        + " هتتستبدل."),
+                        + " عاوز بيانات السيرفر ده: "
+                        + account.optString("name")
+                        + "\nمفضلة وآخر مشاهدات وتنظيم السيرفر ده بس هيتبعتوا"
+                        + (request.optBoolean("includeSettings")
+                            ? "، بالإضافة للإعدادات العامة."
+                            : ". الإعدادات العامة غير مشمولة.")),
                 tr("Send", "إرسال"));
         if (ok)
           showSyncProgress(
@@ -4750,7 +4834,8 @@ public class MainActivity extends Activity {
         main.post(
             () -> {
               try {
-                restoreBackup(payload);
+                AccountSync.MergeResult merged = AccountSync.merge(backupPayload(), payload);
+                restoreBackup(merged.payload);
               } catch (Exception e) {
                 failure[0] = e;
               } finally {
@@ -4771,8 +4856,9 @@ public class MainActivity extends Activity {
         } else if (stage.equals("done")) {
           syncMessage(
               tr(
-                  "Sync complete. Accounts, favorites, history and settings are up to date.",
-                  "اكتملت المزامنة. الحسابات والمفضلة وآخر المشاهدات والإعدادات محدّثة."));
+                  "Sync complete. The chosen server's data is up to date; other servers were"
+                      + " not touched.",
+                  "اكتملت المزامنة. بيانات السيرفر المختار محدّثة؛ باقي السيرفرات لم تُلمس."));
         } else if (stage.equals("rejected")) {
           syncMessage(tr("Sync was cancelled on this device.", "أُلغيت المزامنة من هذا الجهاز."));
         } else if (stage.equals("expired")) {
@@ -5025,7 +5111,7 @@ public class MainActivity extends Activity {
           try {
             JSONObject hello = syncEngine.hello(host, port, secret, syncDeviceName());
             String peerName = hello.optString("name", tr("the other device", "الجهاز الآخر"));
-            JSONObject peerSummary = hello.optJSONObject("summary");
+            JSONArray peerAccounts = hello.optJSONArray("accounts");
             main.post(
                 () -> {
                   if (destroyed || syncCancelled) return;
@@ -5039,29 +5125,22 @@ public class MainActivity extends Activity {
                                   "اتصلت بـ " + peerName))
                           .setMessage(
                               tr(
-                                  "Which way should the sync go?\n\n"
-                                      + peerName
-                                      + ": "
-                                      + syncSummaryText(peerSummary)
-                                      + "\n\nThe receiving device is asked to confirm before"
-                                      + " anything is replaced.",
-                                  "المزامنة تكون في أي اتجاه؟\n\n"
-                                      + peerName
-                                      + ": "
-                                      + syncSummaryText(peerSummary)
-                                      + "\n\nالجهاز المستقبِل هيتطلب منه تأكيد قبل ما أي حاجة"
-                                      + " تتستبدل."))
+                                  "Which way should the sync go? It moves one server's data"
+                                      + " only, and the receiving device confirms first.",
+                                  "المزامنة تكون في أي اتجاه؟ بتتنقل بيانات سيرفر واحد بس،"
+                                      + " والجهاز المستقبِل بيأكد الأول."))
                           .setCancelable(false)
                           .setPositiveButton(
                               tr(
                                   "From " + syncKindLabel(tv) + " to " + syncKindLabel(!tv),
                                   "من " + syncKindLabel(tv) + " إلى " + syncKindLabel(!tv)),
-                              (d, w) -> clientPush(host, port, secret, peerName))
+                              (d, w) -> chooseOwnServer(host, port, secret, peerName))
                           .setNegativeButton(
                               tr(
                                   "From " + syncKindLabel(!tv) + " to " + syncKindLabel(tv),
                                   "من " + syncKindLabel(!tv) + " إلى " + syncKindLabel(tv)),
-                              (d, w) -> clientPull(host, port, secret, peerName))
+                              (d, w) ->
+                                  choosePeerServer(host, port, secret, peerName, peerAccounts))
                           .setNeutralButton(tr("Cancel", "إلغاء"), null)
                           .show();
                 });
@@ -5072,7 +5151,72 @@ public class MainActivity extends Activity {
         });
   }
 
-  private void clientPush(String host, int port, String secret, String peerName) {
+  private void chooseOwnServer(String host, int port, String secret, String peerName) {
+    if (accounts.length() == 0) {
+      syncMessage(
+          tr(
+              "There is no server account on this device to sync.",
+              "مفيش حساب سيرفر على هذا الجهاز للمزامنة."));
+      return;
+    }
+    List<String> labels = new ArrayList<>();
+    int defaultIndex = 0;
+    String active = accountKey();
+    if (active.isEmpty()) active = prefs().getString("selected", "");
+    for (int i = 0; i < accounts.length(); i++) {
+      JSONObject account = accounts.optJSONObject(i);
+      labels.add(account.optString("name") + " · " + account.optString("mode"));
+      if (account.optString("key").equals(active)) defaultIndex = i;
+    }
+    chooseSyncServer(
+        tr("Which server to sync?", "أي سيرفر تتم مزامنته؟"),
+        labels,
+        defaultIndex,
+        (index, includeSettings) -> {
+          JSONObject account = accounts.optJSONObject(index);
+          clientPush(host, port, secret, peerName, account.optString("key"), includeSettings);
+        });
+  }
+
+  private void choosePeerServer(
+      String host, int port, String secret, String peerName, JSONArray peerAccounts) {
+    if (peerAccounts == null || peerAccounts.length() == 0) {
+      syncMessage(
+          tr(
+              "There is no server account on " + peerName + " to sync.",
+              "مفيش حساب سيرفر على " + peerName + " للمزامنة."));
+      return;
+    }
+    List<String> labels = new ArrayList<>();
+    int defaultIndex = 0;
+    for (int i = 0; i < peerAccounts.length(); i++) {
+      JSONObject account = peerAccounts.optJSONObject(i);
+      labels.add(account.optString("name") + " · " + account.optString("mode"));
+      if (account.optBoolean("active")) defaultIndex = i;
+    }
+    chooseSyncServer(
+        tr("Which server to sync?", "أي سيرفر تتم مزامنته؟"),
+        labels,
+        defaultIndex,
+        (index, includeSettings) -> {
+          JSONObject account = peerAccounts.optJSONObject(index);
+          clientPull(
+              host,
+              port,
+              secret,
+              peerName,
+              account.optString("identityHash"),
+              includeSettings);
+        });
+  }
+
+  private void clientPush(
+      String host,
+      int port,
+      String secret,
+      String peerName,
+      String accountKey,
+      boolean includeSettings) {
     syncCancelled = false;
     showSyncProgress(
         tr(
@@ -5085,14 +5229,17 @@ public class MainActivity extends Activity {
     workers.submit(
         () -> {
           try {
-            JSONObject payload = backupPayload();
+            JSONObject payload =
+                AccountSync.extract(backupPayload(), accountKey, includeSettings);
             String envelope = BackupCrypto.encrypt(secret.toCharArray(), payload.toString());
             syncEngine.push(
-                host, port, secret, syncDeviceName(), envelope, SyncPairing.summary(payload));
+                host, port, secret, syncDeviceName(), envelope, AccountSync.summary(payload));
             syncMessage(
                 tr(
-                    "Sync complete. " + peerName + " now has this device's data.",
-                    "اكتملت المزامنة. بقى عند " + peerName + " بيانات هذا الجهاز."));
+                    "Sync complete. " + peerName + " now has this server's data; its other"
+                        + " servers were not touched.",
+                    "اكتملت المزامنة. بقى عند " + peerName + " بيانات السيرفر ده؛ باقي"
+                        + " سيرفراته لم تُلمس."));
           } catch (Exception e) {
             if (!syncCancelled) syncMessage(syncErrorText(e));
             else closeSyncDialog();
@@ -5100,7 +5247,13 @@ public class MainActivity extends Activity {
         });
   }
 
-  private void clientPull(String host, int port, String secret, String peerName) {
+  private void clientPull(
+      String host,
+      int port,
+      String secret,
+      String peerName,
+      String identityHash,
+      boolean includeSettings) {
     syncCancelled = false;
     showSyncProgress(
         tr(
@@ -5113,29 +5266,23 @@ public class MainActivity extends Activity {
     workers.submit(
         () -> {
           try {
-            JSONObject response = syncEngine.pull(host, port, secret, syncDeviceName());
+            JSONObject response =
+                syncEngine.pull(host, port, secret, syncDeviceName(), identityHash, includeSettings);
             JSONObject payload =
                 new JSONObject(
                     BackupCrypto.decrypt(secret.toCharArray(), response.optString("envelope")));
-            if (!"sakan-backup-payload".equals(payload.optString("format"))
+            if (!AccountSync.FORMAT.equals(payload.optString("format"))
                 || payload.optInt("version", 0) != 1)
               throw new SyncEngine.SyncException("version");
-            JSONObject summary = SyncPairing.summary(payload);
+            JSONObject summary = AccountSync.summary(payload);
             boolean ok =
                 confirmSyncDialog(
-                    tr("Replace this device's data?", "استبدال بيانات هذا الجهاز؟"),
+                    tr("Receive sync data?", "استقبال بيانات المزامنة؟"),
                     tr(
-                        peerName
-                            + " sent its data.\n"
-                            + syncSummaryText(summary)
-                            + "\n\nThis replaces the accounts, favorites, history and settings"
-                            + " currently on this device.",
-                        peerName
-                            + " بعت بياناته.\n"
-                            + syncSummaryText(summary)
-                            + "\n\nده هيستبدل الحسابات والمفضلة وآخر المشاهدات والإعدادات الموجودة"
-                            + " حاليًا على هذا الجهاز."),
-                    tr("Replace and sync", "استبدال ومزامنة"));
+                        peerName + " sent one server's data.\n",
+                        peerName + " بعت بيانات سيرفر واحد.\n")
+                        + syncSummaryText(summary),
+                    tr("Sync this server", "مزامنة هذا السيرفر"));
             if (!ok) {
               syncMessage(tr("Sync cancelled. Nothing changed.", "أُلغيت المزامنة. لم يتغير شيء."));
               return;
@@ -5145,7 +5292,8 @@ public class MainActivity extends Activity {
             main.post(
                 () -> {
                   try {
-                    restoreBackup(payload);
+                    AccountSync.MergeResult merged = AccountSync.merge(backupPayload(), payload);
+                    restoreBackup(merged.payload);
                   } catch (Exception e) {
                     failure[0] = e;
                   } finally {
@@ -5156,8 +5304,9 @@ public class MainActivity extends Activity {
             if (failure[0] != null) throw failure[0];
             syncMessage(
                 tr(
-                    "Sync complete. Accounts, favorites, history and settings are up to date.",
-                    "اكتملت المزامنة. الحسابات والمفضلة وآخر المشاهدات والإعدادات محدّثة."));
+                    "Sync complete. The chosen server's data is up to date; other servers were"
+                        + " not touched.",
+                    "اكتملت المزامنة. بيانات السيرفر المختار محدّثة؛ باقي السيرفرات لم تُلمس."));
           } catch (Exception e) {
             if (!syncCancelled) syncMessage(syncErrorText(e));
             else closeSyncDialog();
