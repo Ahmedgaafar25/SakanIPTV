@@ -96,5 +96,14 @@ assert.ok(
 );
 assert.ok(main.includes("positionSeekThumbHighlight"), "thumb tracks position");
 assert.ok(main.includes("dp(30), dp(30)"), "thumb highlight is big");
-assert.ok(main.includes("setScaleY(hasFocus ? 1.6f"), "thicker track when focused");
+assert.ok(main.includes("setScaleY(hasFocus ? 1.35f"), "modestly thicker track when focused");
+// no rectangle wash/panel background around the seek bar (user removed it)
+assert.ok(
+  main.includes("No background panel/rectangle wash around the seek bar"),
+  "seek bar has no background wash",
+);
+assert.ok(
+  !main.includes("v.setBackground(hasFocus ? playerFocusDrawable(false) : bg)"),
+  "seek focus does not paint a filled rectangle",
+);
 console.log("player-focus ok");
