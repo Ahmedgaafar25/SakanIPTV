@@ -3129,6 +3129,10 @@ public class MainActivity extends Activity {
             new android.graphics.drawable.Drawable[] {outer, ring, fill});
     layers.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
     layers.setLayerInset(2, dp(4), dp(4), dp(4), dp(4));
+    // DefaultTimeBar repositions the scrubber drawable preserving its
+    // current bounds size; a fresh LayerDrawable has empty bounds, so
+    // without this the focused thumb was drawn at 0x0 and vanished.
+    layers.setBounds(0, 0, dp(22), dp(22));
     return layers;
   }
 
