@@ -6,6 +6,8 @@
 }
 :root {
   --accent: #90b4f5;
+  --focus: #38bdf8;
+  --focus-deep: #0ea5e9;
   --accent-dark: #315fa9;
   --ink: #26364c;
   --menu: #34465a;
@@ -897,7 +899,7 @@ html[lang="ar"] .header-back svg {
   opacity: 1;
 }
 .poster:focus-within {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 2px;
   z-index: 2;
 }
@@ -962,7 +964,7 @@ html[lang="ar"] .header-back svg {
   background: #52738766;
 }
 .watch-progress::-webkit-progress-value {
-  background: #f5c542;
+  background: var(--focus);
 }
 .watch-status small {
   display: none;
@@ -1076,7 +1078,7 @@ html[lang="en"] .field input.ar {
 }
 .field input:focus,
 .field select:focus {
-  outline-color: #0a94ac;
+  outline-color: var(--focus-deep);
 }
 .form-grid {
   display: grid;
@@ -1296,7 +1298,7 @@ html[lang="en"] .field input.ar {
 }
 .device-option:focus {
   background: #ffffffc0;
-  outline-color: #0c8ea6;
+  outline-color: var(--focus-deep);
 }
 .device-note {
   text-align: center !important;
@@ -2003,7 +2005,7 @@ body:after {
 }
 .home-tile:focus,
 .open-card:focus {
-  outline-color: #315fa9;
+  outline-color: var(--focus-deep);
 }
 .home-symbol {
   background: #e0e8f6;
@@ -2036,10 +2038,10 @@ body:after {
   background: #426594;
 }
 .text-card:focus-within {
-  outline-color: #315fa9;
+  outline-color: var(--focus-deep);
 }
 .poster .open-card:focus {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: -3px;
   box-shadow: inset 0 0 0 5px #fff;
 }
@@ -2215,16 +2217,16 @@ html[data-theme="dark"] .open-card:focus,
 html[data-theme="dark"] button:focus-visible,
 html[data-theme="dark"] input:focus-visible,
 html[data-theme="dark"] select:focus-visible {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 html[data-theme="dark"] .poster .open-card:focus {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: -3px;
   box-shadow: inset 0 0 0 5px #0d1522;
 }
 html[data-theme="dark"] .home-section:focus-within {
-  box-shadow: 0 0 0 2px #f5c542;
+  box-shadow: 0 0 0 2px var(--focus);
 }
 
 /* Home recently-watched row (mixed live / movies / episodes). */
@@ -2317,7 +2319,7 @@ html[data-theme="dark"] .home-section:focus-within {
   text-overflow: ellipsis;
 }
 .recent-card:focus-within {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 2px;
 }
 .recent-card .open-card:focus {
@@ -2349,7 +2351,7 @@ html[data-theme="dark"] .recent-remaining {
   color: #9db4cc;
 }
 html[data-theme="dark"] .recent-card:focus-within {
-  outline-color: #f5c542;
+  outline-color: var(--focus);
 }
 
 /* 1.16.3: refresh control separated from its section tile, unmistakable
@@ -2370,7 +2372,7 @@ html[data-theme="dark"] .recent-card:focus-within {
 }
 .home-tile:focus,
 .home-tile:focus-visible {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 3px;
   background: #ffffffd9;
 }
@@ -2397,7 +2399,7 @@ html[data-theme="dark"] .recent-card:focus-within {
 }
 .section-refresh:focus,
 .section-refresh:focus-visible {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 3px;
   background: #315fa9;
   color: #fff;
@@ -2424,7 +2426,7 @@ html[data-theme="dark"] .home-tile {
 }
 html[data-theme="dark"] .home-tile:focus,
 html[data-theme="dark"] .home-tile:focus-visible {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
   background: #22395e;
 }
@@ -2438,11 +2440,11 @@ html[data-theme="dark"] .section-refresh {
 }
 html[data-theme="dark"] .section-refresh:focus,
 html[data-theme="dark"] .section-refresh:focus-visible {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
-  background: #f5c542;
+  background: var(--focus);
   color: #1a1400;
-  box-shadow: 0 0 0 7px #f5c54255;
+  box-shadow: 0 0 0 7px #38bdf855;
 }
 html[data-theme="dark"] .refresh-state {
   color: #b9cbdf;
@@ -2453,7 +2455,7 @@ html[data-theme="dark"] .refresh-state {
 .modal-card input:focus-visible,
 .modal-card select:focus,
 .modal-card select:focus-visible {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 2px;
   box-shadow: 0 0 0 5px #90b4f555;
 }
@@ -2466,9 +2468,9 @@ html[data-theme="dark"] .modal-card input:focus,
 html[data-theme="dark"] .modal-card input:focus-visible,
 html[data-theme="dark"] .modal-card select:focus,
 html[data-theme="dark"] .modal-card select:focus-visible {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px #f5c54244;
+  box-shadow: 0 0 0 5px #38bdf844;
 }
 .season-picker {
   display: flex;
@@ -2505,7 +2507,7 @@ html[data-theme="dark"] .modal-card select:focus-visible {
 }
 .season-dropdown:focus,
 .season-dropdown:focus-visible {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 3px;
   box-shadow: 0 0 0 6px #90b4f566;
 }
@@ -2516,9 +2518,9 @@ html[data-theme="dark"] .season-dropdown {
 }
 html[data-theme="dark"] .season-dropdown:focus,
 html[data-theme="dark"] .season-dropdown:focus-visible {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
-  box-shadow: 0 0 0 6px #f5c54255;
+  box-shadow: 0 0 0 6px #38bdf855;
 }
 .season-grid {
   display: grid;
@@ -2558,8 +2560,8 @@ html[data-theme="dark"] .season-option {
   color: #eef4fd;
 }
 html[data-theme="dark"] .season-option.active {
-  background: #f5c542;
-  border-color: #f5c542;
+  background: var(--focus);
+  border-color: var(--focus);
   color: #1a1400;
 }
 @media (max-width: 700px) {
@@ -2585,16 +2587,16 @@ html[data-theme="dark"] .season-option.active {
    specificity in dark theme: html[data-theme="dark"] .open-card:focus
    (0,3,1) and html[data-theme="dark"] .poster .open-card:focus (0,4,1)
    outranked .recent-card .open-card:focus (0,3,0), so the inner button
-   still drew a second yellow frame inside the card outline. The dark
+   still drew a second focus frame inside the card outline. The dark
    variants below outrank every earlier focus rule. */
 .recent-card:focus-within,
 .poster:focus-within {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 2px;
 }
 html[data-theme="dark"] .recent-card:focus-within,
 html[data-theme="dark"] .poster:focus-within {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 .recent-card .open-card:focus,
@@ -2614,20 +2616,20 @@ html[data-theme="dark"] .channel .open-card:focus-visible {
   border-color: transparent;
 }
 .channel:focus-within {
-  box-shadow: inset 0 0 0 3px #315fa9;
+  box-shadow: inset 0 0 0 3px var(--focus-deep);
 }
 html[data-theme="dark"] .channel:focus-within {
-  box-shadow: inset 0 0 0 3px #f5c542;
+  box-shadow: inset 0 0 0 3px var(--focus);
 }
 /* Header icon buttons (incl. the theme toggle): one clear focus frame. */
 .header-action:focus,
 .header-action:focus-visible {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 2px;
 }
 html[data-theme="dark"] .header-action:focus,
 html[data-theme="dark"] .header-action:focus-visible {
-  outline: 3px solid #f5c542;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -2744,19 +2746,19 @@ html[data-theme="dark"] #profileExpiry.expiry-warn {
   border-color: #315fa9;
 }
 .chip.cat-selected {
-  box-shadow: inset 0 0 0 2px #315fa9;
+  box-shadow: inset 0 0 0 2px var(--focus-deep);
 }
 html[data-theme="dark"] .cat-check {
   background: #22395e;
   border-color: #5b7fae;
 }
 html[data-theme="dark"] .cat-check.on {
-  background: #f5c542;
-  border-color: #f5c542;
+  background: var(--focus);
+  border-color: var(--focus);
   color: #1a1400;
 }
 html[data-theme="dark"] .chip.cat-selected {
-  box-shadow: inset 0 0 0 2px #f5c542;
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .category-select-bar {
   position: fixed;
@@ -2793,7 +2795,7 @@ html[data-theme="dark"] .chip.cat-selected {
 }
 .bulk-action:focus,
 .bulk-action:focus-visible {
-  outline: 3px solid #315fa9;
+  outline: 3px solid var(--focus-deep);
   outline-offset: 2px;
   box-shadow: 0 0 0 6px #90b4f566;
 }
@@ -2811,8 +2813,8 @@ html[data-theme="dark"] .bulk-action {
 }
 html[data-theme="dark"] .bulk-action:focus,
 html[data-theme="dark"] .bulk-action:focus-visible {
-  outline: 3px solid #f5c542;
-  box-shadow: 0 0 0 6px #f5c54255;
+  outline: 3px solid var(--focus);
+  box-shadow: 0 0 0 6px #38bdf855;
 }
 
 /* Movie/series/episode synopsis (1.17.4). */
@@ -2871,7 +2873,7 @@ html[data-theme="dark"] .bulk-action:focus-visible {
   margin: 0 0 0.35rem;
   font-size: 0.8rem;
   font-weight: 700;
-  color: #ffd75e;
+  color: #7dd3fc;
 }
 .series-overview-plot {
   margin: 0;
@@ -2948,7 +2950,7 @@ html[data-theme="dark"] .detail-error {
 html[data-theme="dark"] .card-info:focus,
 html[data-theme="dark"] .card-info:focus-visible {
   outline: none;
-  background: #f5c542;
+  background: var(--focus);
   color: #14202e;
 }
 
