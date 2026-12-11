@@ -271,6 +271,21 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.3 — MAC expiry from tariff plan / phone field
+
+- Diagnostics on 1.18.2 still showed `expire_billing_date` len=19
+  unparsed with `tariff_expired_date` null, i.e. a zero date; the real
+  expiry lives elsewhere. The expiry walk now also tries the tariff
+  plan record by `tariff_plan_id` (`get_tariff_plan`/`get_tariff_plans`),
+  subscription endpoints, and account info by profile id, and accepts
+  a date-like value stashed in the `phone`/`comment` fields (bare
+  phone numbers are never mistaken for a date).
+- Expiry diagnostics now also show the actual values of date/id
+  fields only (`expire_billing_date`, `tariff_expired_date`, `created`,
+  `last_active`, `tariff_plan_id`, date-like `phone`/`comment`) so the
+  exact portal value can be shared; host/MAC/token/passwords never
+  appear.
+
 ## Version 1.18.2 — MAC expiry datetime parsing
 
 - Real-portal diagnostics showed `expire_billing_date` as a 19-character
