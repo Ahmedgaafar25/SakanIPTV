@@ -271,6 +271,20 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.9 — Recents landing, border and seek thumb fixes
+
+- DPAD down/up into Recently watched now lands on the first card
+  (leftmost in English, first in RTL order) instead of the nearest
+  card by centre, which dropped focus on the second card.
+- The recents row's inline padding and scroll padding now exceed the
+  focus outline, so the first card's electric-blue border is fully
+  visible instead of clipped on the left by the scroll container.
+- Focused seek thumb no longer disappears: the white-ring drawable
+  now gets explicit bounds before assignment (DefaultTimeBar
+  repositions it preserving its bounds size, and empty bounds drew
+  it at 0x0). The thumb itself stays bigger and electric blue with
+  a white ring while focused, normal white otherwise.
+
 ## Version 1.18.8 — One electric-blue focus identity
 
 - Focus colour unified app-wide to the user-chosen electric blue
