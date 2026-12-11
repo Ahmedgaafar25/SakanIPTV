@@ -1312,9 +1312,11 @@ public class MainActivity extends Activity {
     for (int i = 0; i < 3; i++) {
       android.graphics.drawable.GradientDrawable shape =
           new android.graphics.drawable.GradientDrawable();
-      shape.setColor(i == 0 ? 0xee176d7f : i == 1 ? 0xee0d8a9b : 0xb31c4358);
+      // Focused = solid app-yellow fill with a thick dark ring, clearly
+      // visible over bright video (the old teal tint was not).
+      shape.setColor(i == 0 ? 0xfff5c542 : i == 1 ? 0xee0d8a9b : 0xb31c4358);
       shape.setCornerRadius(dp(6));
-      shape.setStroke(dp(1), i < 2 ? 0xff8feafa : 0x668bbbcf);
+      shape.setStroke(i == 0 ? dp(3) : dp(1), i == 0 ? 0xff0d1522 : i < 2 ? 0xff8feafa : 0x668bbbcf);
       background.addState(
           i == 0
               ? new int[] {android.R.attr.state_focused}
@@ -1322,6 +1324,18 @@ public class MainActivity extends Activity {
           shape);
     }
     b.setBackground(background);
+    b.setTextColor(
+        new android.content.res.ColorStateList(
+            new int[][] {
+              new int[] {android.R.attr.state_focused}, new int[] {}
+            },
+            new int[] {0xff0d1522, Color.WHITE}));
+    b.setOnFocusChangeListener(
+        (v, focused) -> {
+          v.setScaleX(focused ? 1.06f : 1f);
+          v.setScaleY(focused ? 1.06f : 1f);
+          if (focused) scheduleControlsHide();
+        });
     b.setOnClickListener(
         v -> {
           scheduleControlsHide();
@@ -2790,8 +2804,77 @@ public class MainActivity extends Activity {
     if (!inPlayer || previewMode || pipActive() || playerOverlay != null) return;
     if (playerChrome != null) playerChrome.setVisibility(View.VISIBLE);
     if (episodeBar != null) episodeBar.setVisibility(View.VISIBLE);
-    if (playerView != null) playerView.showController();
+    if (playerView != null) {
+      playerView.showController();
+      playerView.post(this::styleExoControllerFocus);
+    }
     scheduleControlsHide();
+  }
+
+
+  /**
+   * Centre/top ExoPlayer controller icons (prev/rewind/play/forward/
+   * next, settings, fullscreen) and the seek bar get the same strong
+   * yellow focus treatment as our own player buttons: yellow disc/ring
+   * + scale, exactly one indicator, readable over bright video.
+   */
+  private void styleExoControllerFocus() {
+    if (playerView == null) return;
+    String[] ids = {
+      "exo_prev", "exo_rew", "exo_play", "exo_pause", "exo_ffwd", "exo_next",
+      "exo_settings", "exo_fullscreen", "exo_minimal_fullscreen", "exo_vr"
+    };
+    for (String name : ids) {
+      int id = getResources().getIdentifier(name, "id", getPackageName());
+      if (id == 0) continue;
+      View control = playerView.findViewById(id);
+      if (control == null || control.getTag() != null) continue;
+      control.setTag("sakan-focus-styled");
+      control.setFocusable(true);
+      android.graphics.drawable.StateListDrawable bg =
+          new android.graphics.drawable.StateListDrawable();
+      android.graphics.drawable.GradientDrawable focused =
+          new android.graphics.drawable.GradientDrawable();
+      focused.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+      focused.setColor(0xfff5c542);
+      focused.setStroke(dp(3), 0xff0d1522);
+      bg.addState(new int[] {android.R.attr.state_focused}, focused);
+      android.graphics.drawable.GradientDrawable pressed =
+          new android.graphics.drawable.GradientDrawable();
+      pressed.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+      pressed.setColor(0x660d8a9b);
+      bg.addState(new int[] {android.R.attr.state_pressed}, pressed);
+      bg.addState(new int[] {}, new android.graphics.drawable.ColorDrawable(0));
+      control.setBackground(bg);
+      control.setOnFocusChangeListener(
+          (v, hasFocus) -> {
+            v.setScaleX(hasFocus ? 1.18f : 1f);
+            v.setScaleY(hasFocus ? 1.18f : 1f);
+            if (hasFocus) scheduleControlsHide();
+          });
+    }
+    int progressId = getResources().getIdentifier("exo_progress", "id", getPackageName());
+    if (progressId != 0) {
+      View seek = playerView.findViewById(progressId);
+      if (seek != null && seek.getTag() == null) {
+        seek.setTag("sakan-focus-styled");
+        seek.setFocusable(true);
+        android.graphics.drawable.StateListDrawable bg =
+            new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused =
+            new android.graphics.drawable.GradientDrawable();
+        focused.setColor(0x33f5c542);
+        focused.setCornerRadius(dp(6));
+        focused.setStroke(dp(3), 0xfff5c542);
+        bg.addState(new int[] {android.R.attr.state_focused}, focused);
+        bg.addState(new int[] {}, new android.graphics.drawable.ColorDrawable(0));
+        seek.setBackground(bg);
+        seek.setOnFocusChangeListener(
+            (v, hasFocus) -> {
+              if (hasFocus) scheduleControlsHide();
+            });
+      }
+    }
   }
 
   private int resizeMode() {
