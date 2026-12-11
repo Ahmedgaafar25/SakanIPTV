@@ -241,6 +241,10 @@ final class SubscriptionExpiry {
       parsed = parseDate(candidate, zone);
       if (!parsed.status.equals("unknown")) return parsed;
     }
+    // An ISO-shaped value that failed component/format parsing is
+    // invalid (e.g. 25:00:00) — do not salvage its date part below.
+    if (text.matches("\\d{4}-\\d{1,2}-\\d{1,2}([ T]\\d{1,2}:\\d{1,2}(:\\d{1,2})?)?"))
+      return unknown();
     // Date embedded in a longer label, e.g. "Expires: 2030-01-01".
     Matcher iso = Pattern.compile("\\d{4}-\\d{2}-\\d{2}").matcher(text);
     if (iso.find()) return parseDate(iso.group(), zone);
