@@ -155,6 +155,64 @@ function boot() {
   assert.equal(b.d.querySelectorAll("[data-season]").length, 0);
   assert.equal(b.d.querySelectorAll(".episode-card .open-card").length, 1);
 
+  // Back from a series opened inside a category returns to THAT category
+  // (Egypt-series report), not the all-series list, focused on the show.
+  b.d.querySelector("#backSeries").click();
+  b.d.querySelector('[data-category="7"]').click();
+  assert(
+    b.d.querySelector('[data-category="7"]').classList.contains("active"),
+    "Drama category selected",
+  );
+  const catReq = b.calls.at(-1)[1].request;
+  b.event("catalogStart", {
+    request: catReq,
+    kind: "series",
+    categories: [
+      { id: "*", name: "All" },
+      { id: "7", name: "Drama" },
+    ],
+  });
+  b.event("catalogChunk", { request: catReq, kind: "series", items: shows });
+  b.event("catalogEnd", { request: catReq, kind: "series" });
+  b.d.querySelector('[data-open="folder:5"]').click();
+  const epReq3 = b.calls.at(-1)[1].request;
+  b.event("episodesStart", { request: epReq3, kind: "series" });
+  b.event("episodesChunk", { request: epReq3, kind: "series", items: episodes });
+  b.event("episodesEnd", { request: epReq3, kind: "series" });
+  assert.equal(b.w.onNativeBack(), true, "native back handled from episodes");
+  assert(
+    b.d.querySelector('[data-category="7"]').classList.contains("active"),
+    "back restores the source category, not All",
+  );
+  assert.equal(
+    b.d.querySelector("#content .catalog-head h1").textContent,
+    "Drama",
+    "heading shows the restored category",
+  );
+  assert.equal(
+    b.d.activeElement.dataset.open,
+    "folder:5",
+    "focus back on the opened series",
+  );
+
+  // Same restore from the Favorites filter: back keeps the filter, not All.
+  shows[0].favorite = true;
+  b.event("favoriteItems", { kind: "series", items: [shows[0]] });
+  b.d.querySelector('[data-section-filter="favorites"]').click();
+  b.d.querySelector('[data-open="folder:5"]').click();
+  const epReq4 = b.calls.at(-1)[1].request;
+  b.event("episodesStart", { request: epReq4, kind: "series" });
+  b.event("episodesChunk", { request: epReq4, kind: "series", items: episodes });
+  b.event("episodesEnd", { request: epReq4, kind: "series" });
+  b.d.querySelector("#backSeries").click();
+  assert(
+    b.d
+      .querySelector('[data-section-filter="favorites"]')
+      .classList.contains("active"),
+    "back restores the Favorites filter",
+  );
+  assert.equal(b.d.activeElement.dataset.open, "folder:5");
+
   // Settings: remote arrows walk every control in order, selects included.
   b.d.querySelector("#settingsButton").click();
   await new Promise((r) => setTimeout(r, 120));

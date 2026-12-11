@@ -271,6 +271,15 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.1 — Back returns to the same category
+
+- Opening a series from a category (e.g. Egyptian series), Favorites,
+  Recently watched, or search now remembers that exact list — category,
+  filter, search text, page size and scroll position. Back from the
+  episodes screen restores it with focus on the series that was opened,
+  instead of dropping back to the all-series list. Fresh entry from Home
+  still focuses the first real category as before.
+
 ## Version 1.17.0 — Faster zapping, less cutting
 
 - The ExoPlayer engine is built once and reused across channel zaps and

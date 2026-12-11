@@ -8,8 +8,8 @@ android {
         applicationId 'com.sakan.iptv'
         minSdk 23
         targetSdk 35
-        versionCode 33
-        versionName '1.17.0'
+        versionCode 34
+        versionName '1.17.1'
     }
 
     compileOptions {
