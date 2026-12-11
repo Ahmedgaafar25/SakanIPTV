@@ -2950,17 +2950,15 @@ public class MainActivity extends Activity {
         bar.setBufferedColor(0xffffb3d1);
         bar.setUnplayedColor(0x99ffffff);
       }
-      android.graphics.drawable.StateListDrawable bg =
-          new android.graphics.drawable.StateListDrawable();
-      bg.addState(
-          new int[] {android.R.attr.state_focused}, playerFocusDrawable(false));
-      bg.addState(new int[] {}, new android.graphics.drawable.ColorDrawable(0));
-      seek.setBackground(bg);
+      // No background panel/rectangle wash around the seek bar (user
+      // asked to remove it): focus shows only on the thumb disc, a
+      // modestly thicker track and the time labels.
+      seek.setBackground(new android.graphics.drawable.ColorDrawable(0));
       seek.setOnFocusChangeListener(
           (v, hasFocus) -> {
-            v.setBackground(hasFocus ? playerFocusDrawable(false) : bg);
-            v.setScaleY(hasFocus ? 1.6f : 1f);
-            v.setElevation(hasFocus ? dp(10) : 0);
+            v.setBackground(new android.graphics.drawable.ColorDrawable(0));
+            v.setScaleY(hasFocus ? 1.35f : 1f);
+            v.setElevation(0);
             // Emphasise the time labels while scrubbing.
             for (String labelId : new String[] {"exo_position", "exo_duration"}) {
               View label = exoView(labelId);
