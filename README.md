@@ -280,6 +280,13 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   Down from "Refresh content" skipped Recently watched. An empty
   recents row is skipped cleanly; up/down are symmetric in English
   and Arabic RTL.
+- Player focus is now vivid magenta-pink (distinct from the blue
+  UI) on every control. Media3 styled controls use
+  `exo_play_pause` and `exo_rew/ffwd_with_amount` ids, which were
+  previously unstyled and unwired — play/pause got no focus colour
+  and DPAD right stuck on the previous icon. All id spellings are
+  styled, and DPAD movement between player rows is explicit,
+  sorted by screen x so it follows the visible order in RTL too.
 
 ## Version 1.18.6 — Strong cyan player focus on every control
 
