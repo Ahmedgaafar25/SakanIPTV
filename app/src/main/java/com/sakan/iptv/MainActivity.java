@@ -26,6 +26,8 @@ public class MainActivity extends Activity {
   private final Handler main = new Handler(Looper.getMainLooper());
   private final Map<String, Provider.Item> store = new ConcurrentHashMap<>();
   private final Map<String, List<Provider.Item>> cache = new ConcurrentHashMap<>();
+  /** Completeness per cached library (kind:category); partial lists keep counts unknown. */
+  private final Map<String, Boolean> cacheComplete = new ConcurrentHashMap<>();
   private JSONArray accounts = new JSONArray();
   private Provider api;
   private JSONObject account;
@@ -441,15 +443,33 @@ public class MainActivity extends Activity {
       LinkedHashMap<String, String> categories,
       int generation)
       throws Exception {
+    sendItems(event, request, kind, list, categories, generation, true, "*", false);
+  }
+
+  private void sendItems(
+      String event,
+      String request,
+      String kind,
+      List<Provider.Item> list,
+      LinkedHashMap<String, String> categories,
+      int generation,
+      boolean complete,
+      String category,
+      boolean update)
+      throws Exception {
     if (generation != accountGeneration) return;
     CatalogLayout currentLayout = layout(kind);
     List<Provider.Item> allowed = new ArrayList<>();
     for (Provider.Item i : list) if (!blocked(kind, i) && !hidden(currentLayout, i)) allowed.add(i);
     list = arrange(kind, allowed);
-    emit(event + "Start", catalogStartJson(request, kind, list.size(), categories));
+    JSONObject start = catalogStartJson(request, kind, list.size(), categories);
+    if (update) start.put("update", true).put("category", category);
+    emit(event + "Start", start);
     sendCatalogBatch(event, request, kind, list, generation);
     if (generation != accountGeneration) return;
-    emit(event + "End", json("request", request).put("kind", kind));
+    emit(
+        event + "End",
+        json("request", request).put("kind", kind).put("complete", complete));
     main.post(
         () -> {
           if (generation != accountGeneration) return;
@@ -475,6 +495,7 @@ public class MainActivity extends Activity {
     api = null;
     account = null;
     cache.clear();
+    cacheComplete.clear();
     store.clear();
     workers.submit(
         () -> {
@@ -877,6 +898,7 @@ public class MainActivity extends Activity {
             account = null;
             accountGeneration++;
             cache.clear();
+    cacheComplete.clear();
             categoryCache.clear();
             store.clear();
             emit("disconnected", new JSONObject());
@@ -912,6 +934,8 @@ public class MainActivity extends Activity {
             categoryCache.remove(kind);
             for (String cached : new ArrayList<>(cache.keySet()))
               if (cached.startsWith(kind + ":")) cache.remove(cached);
+            for (String cached : new ArrayList<>(cacheComplete.keySet()))
+              if (cached.startsWith(kind + ":")) cacheComplete.remove(cached);
           }
           int epoch = catalogEpoch(kind);
           boolean refresh = data.optBoolean("refresh");
@@ -928,7 +952,17 @@ public class MainActivity extends Activity {
                     if (disk != null && disk.fresh(System.currentTimeMillis())) {
                       if (epoch != catalogEpoch(kind)) return;
                       cache.put(kind + ":" + category, disk.items);
-                      sendItems("catalog", request, kind, disk.items, disk.categories, generation);
+                      cacheComplete.put(kind + ":" + category, disk.complete);
+                      sendItems(
+                          "catalog",
+                          request,
+                          kind,
+                          disk.items,
+                          disk.categories,
+                          generation,
+                          disk.complete,
+                          category,
+                          false);
                       // Never let a silent catalogue refresh compete with
                       // playback bandwidth; the disk copy is still fresh.
                       if (inPlayer && player != null && player.isPlaying()) return;
@@ -937,11 +971,33 @@ public class MainActivity extends Activity {
                             try {
                               LinkedHashMap<String, String> cats = client.categories(kind);
                               List<Provider.Item> fresh = client.items(kind, category);
+                              boolean freshComplete = client.itemsComplete();
                               if (generation == accountGeneration
                                   && epoch == catalogEpoch(kind)) {
                                 cache.put(kind + ":" + category, fresh);
+                                cacheComplete.put(kind + ":" + category, freshComplete);
+                                categoryCache.put(kind, cats);
                                 catalogCache()
-                                    .write(refreshAccountKey, kind, category, cats, fresh);
+                                    .write(
+                                        refreshAccountKey,
+                                        kind,
+                                        category,
+                                        cats,
+                                        fresh,
+                                        freshComplete);
+                                // Push the fresh copy: without this the UI kept
+                                // the stale disk snapshot (and its counts)
+                                // for the whole session.
+                                sendItems(
+                                    "catalog",
+                                    "update:" + kind + ":" + category + ":" + System.nanoTime(),
+                                    kind,
+                                    fresh,
+                                    cats,
+                                    generation,
+                                    freshComplete,
+                                    category,
+                                    true);
                               }
                             } catch (Exception ignored) {
                             }
@@ -973,11 +1029,16 @@ public class MainActivity extends Activity {
                               }
                             });
                     if (epoch != catalogEpoch(kind)) return;
+                    boolean complete = client.itemsComplete();
                     if (generation == accountGeneration) {
                       cache.put(kind + ":" + category, list);
-                      catalogCache().write(refreshAccountKey, kind, category, categories, list);
+                      cacheComplete.put(kind + ":" + category, complete);
+                      catalogCache()
+                          .write(refreshAccountKey, kind, category, categories, list, complete);
                     }
-                    emit("catalogEnd", json("request", request).put("kind", kind));
+                    emit(
+                        "catalogEnd",
+                        json("request", request).put("kind", kind).put("complete", complete));
                     main.post(
                         () -> {
                           if (generation != accountGeneration) return;
@@ -985,13 +1046,27 @@ public class MainActivity extends Activity {
                           if (kind.equals("series")) historyChanged();
                         });
                   } else {
+                    boolean complete =
+                        Boolean.TRUE.equals(cacheComplete.get(kind + ":" + category));
                     if (list == null) {
                       list = client.items(kind, category);
-                      if (generation == accountGeneration && epoch == catalogEpoch(kind))
+                      complete = client.itemsComplete();
+                      if (generation == accountGeneration && epoch == catalogEpoch(kind)) {
                         cache.put(kind + ":" + category, list);
+                        cacheComplete.put(kind + ":" + category, complete);
+                      }
                     }
                     if (epoch != catalogEpoch(kind)) return;
-                    sendItems("catalog", request, kind, list, categories, generation);
+                    sendItems(
+                        "catalog",
+                        request,
+                        kind,
+                        list,
+                        categories,
+                        generation,
+                        complete,
+                        category,
+                        false);
                   }
                   if (refresh) {
                     if (generation == accountGeneration && epoch == catalogEpoch(kind))
@@ -4205,6 +4280,7 @@ public class MainActivity extends Activity {
     api = null;
     account = null;
     cache.clear();
+    cacheComplete.clear();
     store.clear();
     artwork.clear();
     channelRecall.clear();
