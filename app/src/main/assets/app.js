@@ -1354,7 +1354,17 @@ function render() {
   const keep = $("#main").scrollTop,
     channelScroll = $(".live-channel-pane")?.scrollTop || 0,
     categoryScroll = $(".live-category-pane")?.scrollTop || 0,
-    catalogScroll = $(".catalog-results")?.scrollTop || 0,
+    catalogScroll =
+      state.renderedPage === state.page
+        ? $(".catalog-results")?.scrollTop || 0
+        : 0,
+    // The vod/series category sidebar is rebuilt on every render; without
+    // preserving its scroll, background catalogue appends/count updates
+    // yanked it back to the top while the user was scrolling it.
+    sidebarScroll =
+      state.renderedPage === state.page
+        ? $("#content .categories")?.scrollTop || 0
+        : 0,
     recentsScroll = $(".home-recents-row")?.scrollLeft || 0,
     active = document.activeElement,
     inside = $("#content").contains(active),
@@ -1388,6 +1398,8 @@ function render() {
     $(".live-category-pane").scrollTop = categoryScroll;
   wireContent();
   if ($(".catalog-results")) $(".catalog-results").scrollTop = catalogScroll;
+  if ($("#content .categories"))
+    $("#content .categories").scrollTop = sidebarScroll;
   if ($(".home-recents-row")) $(".home-recents-row").scrollLeft = recentsScroll;
   I18n.apply();
   if (inside && !state.modal) {
@@ -1407,6 +1419,7 @@ function render() {
   )
     showSeasonPicker(true);
   if (!applyPendingItemFocus()) applyPendingCategoryFocus();
+  state.renderedPage = state.page;
   clock();
   reportPreviewBounds();
 }
@@ -1831,8 +1844,10 @@ function showModal(type, html) {
     previousFocus = document.activeElement;
     previousFocusIdentity = focusIdentity(previousFocus);
   }
+  const modalScroll = same ? $(".modal-card")?.scrollTop || 0 : 0;
   state.modal = type;
   $("#modalBody").innerHTML = html;
+  if (same && $(".modal-card")) $(".modal-card").scrollTop = modalScroll;
   $("#modal").classList.remove("hidden");
   I18n.apply();
   setTimeout(() => {

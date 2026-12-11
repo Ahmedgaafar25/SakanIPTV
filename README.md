@@ -282,6 +282,12 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   changing, and selecting a season loads its episodes and focuses the
   first one. The last-watched-season default is unchanged, and
   single-season series show no dropdown at all.
+- The category sidebar (Movies/Series, mobile and TV) no longer jumps
+  back to the top while scrolling: its scroll position — like the results
+  grid's — is preserved across background re-renders (progressive
+  catalogue appends, count updates, history/poster backfill), with the
+  focused/selected category kept. Scrolling into view happens only on
+  explicit remote navigation.
 
 ## Version 1.17.1 — Back returns to the same category
 
