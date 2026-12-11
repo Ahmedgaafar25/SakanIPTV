@@ -3330,6 +3330,49 @@ document.addEventListener("keydown", (e) => {
     if (next) focusTargetEl(next);
     return;
   }
+  // Home rows navigate deterministically row by row. Pure geometry
+  // (distance + 3.5x horizontal offset) let a wide pill below win over
+  // the narrower Recently watched cards in between, so Down from
+  // "Refresh content" jumped straight to "Programme guide".
+  if (state.page === "home" && vertical && active.closest("#content")) {
+    const rows = [
+      ".home-tile",
+      ".section-refresh",
+      ".home-recents-row .open-card",
+      "[data-dashboard-action]",
+    ].map((sel) =>
+      [...document.querySelectorAll(sel)].filter((el) =>
+        candidates.includes(el),
+      ),
+    );
+    const rowAt = rows.findIndex((row) => row.includes(active));
+    if (rowAt >= 0) {
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      let target = null;
+      for (let r = rowAt + step; r >= 0 && r < rows.length; r += step) {
+        if (!rows[r].length) continue; // e.g. no recents: skip cleanly
+        const a = active.getBoundingClientRect(),
+          ax = a.x + a.width / 2;
+        target = rows[r].reduce((bestEl, el) => {
+          const b = el.getBoundingClientRect(),
+            bx = b.x + b.width / 2,
+            best = bestEl.getBoundingClientRect();
+          return Math.abs(bx - ax) <
+            Math.abs(best.x + best.width / 2 - ax)
+            ? el
+            : bestEl;
+        }, rows[r][0]);
+        break;
+      }
+      if (target) {
+        focusTargetEl(target);
+        return;
+      }
+      // Down past the last row stays put; Up from the tiles falls
+      // through to geometric navigation toward the header.
+      if (step > 0) return;
+    }
+  }
   const a = active.getBoundingClientRect(),
     ax = a.x + a.width / 2,
     ay = a.y + a.height / 2;
