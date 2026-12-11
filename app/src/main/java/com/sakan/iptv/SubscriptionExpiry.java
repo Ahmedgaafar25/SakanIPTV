@@ -130,6 +130,23 @@ final class SubscriptionExpiry {
       }
     }
     if (!xtream) {
+      // Many Stalker portals stash the expiry in the phone (or comment)
+      // field — get_main_info returning only {mac, phone} is the tell.
+      // Only accept values that look like a formatted date, never bare
+      // digits, so a real phone number is not mistaken for an epoch.
+      for (String field : new String[] {"phone", "comment"}) {
+        List<Object> values = candidates.get(field);
+        if (values == null) continue;
+        for (Object value : values) {
+          if (value == JSONObject.NULL || value instanceof JSONObject
+              || value instanceof JSONArray) continue;
+          String text = String.valueOf(value).trim();
+          if (!text.matches(".*\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}.*")
+              && !text.matches(".*\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}.*")) continue;
+          SubscriptionExpiry parsed = parseValue(text, zone);
+          if (!parsed.status.equals("unknown")) return parsed;
+        }
+      }
       // Some portals only report how many days are left.
       for (String field : DAY_FIELDS) {
         List<Object> values = candidates.get(field);
@@ -404,7 +421,64 @@ final class SubscriptionExpiry {
   static List<String> expiryFieldShapes(Object payload, TimeZone zone) {
     List<String> out = new ArrayList<>();
     collectShapes(payload, "", out, 0, zone);
+    collectDateValues(payload, "", out, 0);
     return out;
+  }
+
+  // Diagnostics v2: actual values of date/id-like fields only, so the
+  // exact portal value can be pasted back. Dates and tariff ids are
+  // not credentials; phone/comment values are shown only when they
+  // look like a date, and host/MAC/token/passwords never appear.
+  private static final String[] VALUE_FIELDS = {
+    "expire_billing_date", "tariff_expired_date", "created", "last_active",
+    "tariff_plan_id", "phone", "comment"
+  };
+
+  private static void collectDateValues(
+      Object payload, String prefix, List<String> out, int depth) {
+    if (out.size() >= 60 || depth > 5) return;
+    if (payload instanceof String) {
+      String text = ((String) payload).trim();
+      if (text.startsWith("{") || text.startsWith("["))
+        try {
+          collectDateValues(new JSONTokener(text).nextValue(), prefix, out, depth + 1);
+        } catch (Exception ignored) {
+        }
+      return;
+    }
+    if (payload instanceof JSONArray) {
+      JSONArray arr = (JSONArray) payload;
+      if (arr.length() > 0) collectDateValues(arr.opt(0), prefix, out, depth + 1);
+      return;
+    }
+    if (!(payload instanceof JSONObject)) return;
+    Set<String> wanted = new HashSet<>(Arrays.asList(VALUE_FIELDS));
+    JSONObject object = (JSONObject) payload;
+    Iterator<String> keys = object.keys();
+    while (keys.hasNext() && out.size() < 60) {
+      String key = keys.next();
+      Object value = object.opt(key);
+      String clean = key.replaceAll("[^A-Za-z0-9_.-]", "");
+      if (clean.isEmpty()) continue;
+      String path = prefix.isEmpty() ? clean : prefix + "." + clean;
+      String leaf = key.toLowerCase(Locale.ROOT);
+      if (wanted.contains(leaf)
+          && value != null && value != JSONObject.NULL
+          && !(value instanceof JSONObject) && !(value instanceof JSONArray)) {
+        String text = String.valueOf(value).trim();
+        boolean dateLike =
+            text.matches(".*\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}.*")
+                || text.matches(".*\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}.*")
+                || text.matches("\\d{4}-\\d{2}-\\d{2}.*");
+        boolean show =
+            leaf.equals("phone") || leaf.equals("comment")
+                ? dateLike
+                : text.length() <= 40;
+        if (show && !text.isEmpty())
+          out.add("value " + path + " = " + text.replaceAll("[^A-Za-z0-9 :./+_-]", "?"));
+      }
+      collectDateValues(value, path, out, depth + 1);
+    }
   }
 
   private static void collectShapes(
