@@ -805,12 +805,15 @@ public class MainActivity extends Activity {
                   if (g == accountGeneration)
                     emit("details", result.json(kind, favorite(kind, result)));
                 } catch (Exception e) {
-                  if (g == accountGeneration)
-                    emit(
-                        "detailsError",
-                        json("message", safe(e))
-                            .put("kind", kind)
-                            .put("uid", (item.folder ? "folder:" : "item:") + item.id));
+                  if (g == accountGeneration) {
+                    JSONObject failure = json("message", safe(e));
+                    try {
+                      failure.put("kind", kind);
+                      failure.put("uid", (item.folder ? "folder:" : "item:") + item.id);
+                    } catch (Exception ignored) {
+                    }
+                    emit("detailsError", failure);
+                  }
                 }
               });
           break;
