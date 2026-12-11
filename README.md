@@ -292,6 +292,14 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   the address and 6-digit code shown under the QR code manually. Expired or
   already-used codes, wrong codes, unreachable devices (different Wi-Fi)
   and incompatible app versions show a clear message with a retry path.
+- MAC expiry from real-portal diagnostics: `get_profile` may carry
+  `tariff_expired_date` next to an empty/zero `expire_billing_date`; the
+  parser now evaluates every expiry candidate across nested blocks,
+  prefers `tariff_expired_date` (the subscription end other players show)
+  over the billing-cycle date, skips empty/0/null/false values, and
+  accepts compact `yyyyMMdd` and dotted spellings. Expiry diagnostics now
+  also show each expiry field's value shape (type, length, `####-##-##`
+  pattern) and parse result, still without credentials/host/MAC/token.
 - JVM tests cover the QR payload, token expiry/single-use/attempt lock,
   direction and receiver-confirm gating over a localhost server, and the
   encrypted round-trip; DOM tests cover the settings actions and the

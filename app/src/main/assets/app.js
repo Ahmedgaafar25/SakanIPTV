@@ -2600,12 +2600,13 @@ function showExpiryDiagnostics(diag) {
     lines.push(
       (ar ? "الحقول: " : "Fields: ") + ((ep.fields || []).join(", ") || "—"),
     );
+    for (const shape of ep.expiryFields || []) lines.push("  " + shape);
   }
   const text = lines.join("\n");
   showModal(
     "expiry-diagnostics",
     "<h2>تشخيص تاريخ الانتهاء</h2>" +
-      '<p class="settings-note">أسماء الحقول فقط، بدون أي قيم أو بيانات حساب. صوّر الشاشة أو انسخ النص وابعته للمطوّر.</p>' +
+      '<p class="settings-note">أسماء الحقول وشكل قيم الانتهاء فقط، بدون بيانات حساب. صوّر الشاشة أو انسخ النص وابعته للمطوّر.</p>' +
       '<pre class="expiry-diag" dir="ltr" data-provider>' +
       esc(text) +
       '</pre><div class="form-actions"><button type="button" class="secondary" id="copyExpiryDiag">نسخ التشخيص</button></div>',

@@ -614,6 +614,9 @@ public final class Provider {
             .put("endpoint", attempt[0] + "/" + attempt[1] + suffix)
             .put("ok", responded)
             .put("fields", new JSONArray(SubscriptionExpiry.fieldNames(payload)))
+            .put(
+                "expiryFields",
+                new JSONArray(SubscriptionExpiry.expiryFieldShapes(payload, serverZone)))
             .put("expiryFieldFound", SubscriptionExpiry.hasExpiryField(payload));
       SubscriptionExpiry value = SubscriptionExpiry.parseAny(payload, false, serverZone);
       if (!value.status.equals("unknown")) {
@@ -680,6 +683,9 @@ public final class Provider {
               .put("endpoint", "player_api user_info")
               .put("ok", data != null)
               .put("fields", new JSONArray(SubscriptionExpiry.fieldNames(data)))
+              .put(
+                  "expiryFields",
+                  new JSONArray(SubscriptionExpiry.expiryFieldShapes(data, serverZone)))
               .put("expiryFieldFound", SubscriptionExpiry.hasExpiryField(data));
           if (data != null) {
             SubscriptionExpiry value = SubscriptionExpiry.parse(data, true, serverZone);

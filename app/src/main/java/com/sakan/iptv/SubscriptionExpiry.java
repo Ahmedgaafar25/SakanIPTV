@@ -30,8 +30,22 @@ final class SubscriptionExpiry {
     return new SubscriptionExpiry("unknown", 0);
   }
 
+  // Priority order: tariff_expired_date is the tariff/subscription end
+  // other players display; expire_billing_date is the billing-cycle end
+  // and is often empty/zero on real portals, so it is only a fallback.
+  // Every candidate is evaluated; empty/0/null/false values are skipped.
   private static final String[] MAC_FIELDS = {
+    "tariff_expired_date",
     "expire_billing_date",
+    "tariff_expires_date",
+    "tariff_expiry_date",
+    "expired_date",
+    "account_expired_date",
+    "subscription_expired_date",
+    "plan_expired_date",
+    "user_expired_date",
+    "billing_expire_date",
+    "expire_billing",
     "expirydate",
     "expiry_date",
     "expire_date",
@@ -96,42 +110,71 @@ final class SubscriptionExpiry {
 
   static SubscriptionExpiry parse(JSONObject data, boolean xtream, TimeZone zone) {
     if (data == null) return unknown();
-    // Portals vary field casing (End_Date, EXPIRE_BILLING_DATE, ...).
-    Map<String, Object> byLower = new HashMap<>();
-    Iterator<String> keys = data.keys();
-    while (keys.hasNext()) {
-      String key = keys.next();
-      byLower.put(key.toLowerCase(Locale.ROOT), data.opt(key));
-    }
+    // Collect every expiry candidate in the payload and its nested blocks
+    // first, then evaluate by field priority: a valid tariff_expired_date
+    // nested in the profile must win over an empty expire_billing_date at
+    // the top level (the real-portal case behind "not supplied").
+    Map<String, List<Object>> candidates = new HashMap<>();
+    collectCandidates(data, candidates, 0);
     for (String field : xtream ? new String[] {"exp_date"} : MAC_FIELDS) {
-      if (!byLower.containsKey(field)) continue;
-      Object value = byLower.get(field);
-      if (value == JSONObject.NULL) {
-        if (xtream) return new SubscriptionExpiry("unlimited", 0);
-        continue;
+      List<Object> values = candidates.get(field);
+      if (values == null) continue;
+      for (Object value : values) {
+        if (value == JSONObject.NULL) {
+          if (xtream) return new SubscriptionExpiry("unlimited", 0);
+          continue;
+        }
+        if (value instanceof JSONObject || value instanceof JSONArray) continue;
+        SubscriptionExpiry parsed = parseValue(String.valueOf(value).trim(), zone);
+        if (!parsed.status.equals("unknown")) return parsed;
       }
-      SubscriptionExpiry parsed = parseValue(String.valueOf(value).trim(), zone);
-      if (!parsed.status.equals("unknown")) return parsed;
     }
     if (!xtream) {
       // Some portals only report how many days are left.
       for (String field : DAY_FIELDS) {
-        if (!byLower.containsKey(field)) continue;
-        try {
-          double days = Double.parseDouble(String.valueOf(byLower.get(field)).trim());
-          if (days > 0 && days < 36500)
-            return new SubscriptionExpiry(
-                "dated", System.currentTimeMillis() + Math.round(days * 86400000.0));
-        } catch (Exception ignored) {
+        List<Object> values = candidates.get(field);
+        if (values == null) continue;
+        for (Object value : values) {
+          try {
+            double days = Double.parseDouble(String.valueOf(value).trim());
+            if (days > 0 && days < 36500)
+              return new SubscriptionExpiry(
+                  "dated", System.currentTimeMillis() + Math.round(days * 86400000.0));
+          } catch (Exception ignored) {
+          }
         }
       }
     }
-    for (String nest : NESTS) {
-      Object child = data.opt(nest);
-      SubscriptionExpiry nested = parseAny(child, xtream, zone);
-      if (!nested.status.equals("unknown")) return nested;
-    }
     return unknown();
+  }
+
+  private static void collectCandidates(
+      Object payload, Map<String, List<Object>> out, int depth) {
+    if (payload == null || depth > 5) return;
+    if (payload instanceof String) {
+      String text = ((String) payload).trim();
+      if (text.startsWith("{") || text.startsWith("["))
+        try {
+          collectCandidates(new JSONTokener(text).nextValue(), out, depth + 1);
+        } catch (Exception ignored) {
+        }
+      return;
+    }
+    if (payload instanceof JSONArray) {
+      JSONArray arr = (JSONArray) payload;
+      for (int i = 0; i < arr.length(); i++) collectCandidates(arr.opt(i), out, depth + 1);
+      return;
+    }
+    if (!(payload instanceof JSONObject)) return;
+    JSONObject object = (JSONObject) payload;
+    Iterator<String> keys = object.keys();
+    while (keys.hasNext()) {
+      String key = keys.next();
+      Object value = object.opt(key);
+      // Portals vary field casing (End_Date, TARIFF_EXPIRED_DATE, ...).
+      out.computeIfAbsent(key.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(value);
+      collectCandidates(value, out, depth + 1);
+    }
   }
 
   /** Parses a portal payload that may be an object or an array wrapping one. */
@@ -198,6 +241,9 @@ final class SubscriptionExpiry {
           "yyyy-MM-dd HH:mm:ss",
           "yyyy-MM-dd HH:mm",
           "yyyy-MM-dd",
+          "yyyyMMdd",
+          "yyyy.MM.dd",
+          "dd-MM-yy",
           "yyyy/MM/dd HH:mm:ss",
           "yyyy/MM/dd",
           "dd.MM.yyyy HH:mm:ss",
@@ -278,6 +324,83 @@ final class SubscriptionExpiry {
       if (wanted.contains(leaf)) return true;
     }
     return false;
+  }
+
+  /**
+   * Expiry-candidate field shapes for diagnostics: dotted path, value
+   * type, length, digit/letter pattern (####-##-##) and parse result.
+   * The parsed expiry date itself may be shown; no other values, and
+   * never credentials/host/MAC/token (those fields are not candidates).
+   */
+  static List<String> expiryFieldShapes(Object payload, TimeZone zone) {
+    List<String> out = new ArrayList<>();
+    collectShapes(payload, "", out, 0, zone);
+    return out;
+  }
+
+  private static void collectShapes(
+      Object payload, String prefix, List<String> out, int depth, TimeZone zone) {
+    if (out.size() >= 40 || depth > 5) return;
+    if (payload instanceof String) {
+      String text = ((String) payload).trim();
+      if (text.startsWith("{") || text.startsWith("["))
+        try {
+          collectShapes(new JSONTokener(text).nextValue(), prefix, out, depth + 1, zone);
+        } catch (Exception ignored) {
+        }
+      return;
+    }
+    if (payload instanceof JSONArray) {
+      JSONArray arr = (JSONArray) payload;
+      if (arr.length() > 0) collectShapes(arr.opt(0), prefix, out, depth + 1, zone);
+      return;
+    }
+    if (!(payload instanceof JSONObject)) return;
+    Set<String> wanted = new HashSet<>();
+    for (String f : MAC_FIELDS) wanted.add(f);
+    for (String f : DAY_FIELDS) wanted.add(f);
+    wanted.add("exp_date");
+    JSONObject object = (JSONObject) payload;
+    Iterator<String> keys = object.keys();
+    while (keys.hasNext() && out.size() < 40) {
+      String key = keys.next();
+      Object value = object.opt(key);
+      String clean = key.replaceAll("[^A-Za-z0-9_.-]", "");
+      if (clean.isEmpty()) continue;
+      String path = prefix.isEmpty() ? clean : prefix + "." + clean;
+      if (wanted.contains(key.toLowerCase(Locale.ROOT))) out.add(shapeLine(path, value, zone));
+      collectShapes(value, path, out, depth + 1, zone);
+    }
+  }
+
+  private static String shapeLine(String path, Object value, TimeZone zone) {
+    if (value == null || value == JSONObject.NULL) return path + ": null parsed=empty";
+    String type =
+        value instanceof JSONObject
+            ? "object"
+            : value instanceof JSONArray
+                ? "array"
+                : value instanceof Boolean
+                    ? "boolean"
+                    : value instanceof Number ? "number" : "string";
+    String text = String.valueOf(value).trim();
+    StringBuilder shape = new StringBuilder();
+    for (int i = 0; i < text.length() && shape.length() < 32; i++) {
+      char c = text.charAt(i);
+      shape.append(Character.isDigit(c) ? '#' : Character.isLetter(c) ? 'A' : c);
+    }
+    String parsed;
+    if (text.isEmpty() || text.equals("0") || text.equalsIgnoreCase("null")
+        || text.equalsIgnoreCase("false")) parsed = "empty";
+    else {
+      SubscriptionExpiry result = parseValue(text, zone);
+      if (result.status.equals("dated")) {
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH);
+        iso.setTimeZone(zone);
+        parsed = iso.format(new Date(result.at));
+      } else parsed = result.status.equals("unlimited") ? "unlimited" : "unparsed";
+    }
+    return path + ": " + type + " len=" + text.length() + " shape=" + shape + " parsed=" + parsed;
   }
 
   JSONObject json() {

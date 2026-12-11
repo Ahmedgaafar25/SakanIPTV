@@ -68,4 +68,71 @@ public class SubscriptionExpiryTest {
     assertEquals("unknown", SubscriptionExpiry.parse(data, false, utc).status);
     assertEquals(2, SubscriptionExpiry.parse(data, false, utc).json().length());
   }
+
+  @Test
+  public void tariffExpiredDateFromRealPortalProfile() throws Exception {
+    // Real portal diagnostics: get_main_info carries only mac/phone;
+    // get_profile carries expire_billing_date AND tariff_expired_date,
+    // one of them empty/zero, and another app shows 2027-01-27.
+    long expected = 1801008000000L; // 2027-01-27 UTC
+    for (Object empty : Arrays.asList("", "0", 0, false, JSONObject.NULL, "0000-00-00")) {
+      assertEquals(
+          expected,
+          SubscriptionExpiry.parse(
+                  new JSONObject()
+                      .put("expire_billing_date", empty)
+                      .put("tariff_expired_date", "2027-01-27"),
+                  false,
+                  utc)
+              .at);
+      assertEquals(
+          expected,
+          SubscriptionExpiry.parse(
+                  new JSONObject()
+                      .put("tariff_expired_date", empty)
+                      .put("expire_billing_date", "2027-01-27"),
+                  false,
+                  utc)
+              .at);
+    }
+    // Both valid: tariff_expired_date (subscription end) is preferred
+    // over expire_billing_date (billing-cycle end), even nested.
+    assertEquals(
+        expected,
+        SubscriptionExpiry.parse(
+                new JSONObject()
+                    .put("expire_billing_date", "2026-12-01")
+                    .put(
+                        "js",
+                        new JSONObject().put("tariff_expired_date", "2027-01-27 00:00:00")),
+                false,
+                utc)
+            .at);
+    // Compact and dotted spellings of the same date.
+    for (String text : Arrays.asList("20270127", "27.01.2027", "2027/01/27", "27-01-2027"))
+      assertEquals(
+          expected,
+          SubscriptionExpiry.parse(
+                  new JSONObject().put("tariff_expired_date", text), false, utc)
+              .at);
+  }
+
+  @Test
+  public void expiryFieldShapesShowPatternAndParseResultOnly() throws Exception {
+    JSONObject profile =
+        new JSONObject()
+            .put("mac", "00:1A:79:00:00:00")
+            .put("phone", "971501234567")
+            .put("expire_billing_date", "")
+            .put("tariff_expired_date", "2027-01-27");
+    java.util.List<String> shapes = SubscriptionExpiry.expiryFieldShapes(profile, utc);
+    assertEquals(2, shapes.size());
+    String joined = String.join("\n", shapes);
+    assertTrue(joined.contains("expire_billing_date: string len=0 shape= parsed=empty"));
+    assertTrue(
+        joined.contains(
+            "tariff_expired_date: string len=10 shape=####-##-## parsed=2027-01-27"));
+    assertFalse(joined.contains("00:1A"));
+    assertFalse(joined.contains("971501234567"));
+  }
 }

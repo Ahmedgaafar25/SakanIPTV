@@ -248,6 +248,7 @@
     "اختبار الاتصال": "Connection test",
     "تشخيص تاريخ الانتهاء": "Expiry date diagnostics",
     "جارٍ سؤال السيرفر…": "Asking the server…",
+    "أسماء الحقول وشكل قيم الانتهاء فقط، بدون بيانات حساب. صوّر الشاشة أو انسخ النص وابعته للمطوّر.": "Field names and expiry value shapes only, no account data. Screenshot or copy the text and send it to the developer.",
     "أسماء الحقول فقط، بدون أي قيم أو بيانات حساب. صوّر الشاشة أو انسخ النص وابعته للمطوّر.":
       "Field names only, no values or account data. Screenshot or copy the text and send it to the developer.",
     "نسخ التشخيص": "Copy diagnostics",

@@ -134,7 +134,11 @@ b.event("expiryDiagnostics", {
     {
       endpoint: "account_info/get_main_info",
       ok: true,
-      fields: ["fname", "phone", "tariff.end_date"],
+      fields: ["fname", "phone", "tariff_expired_date", "expire_billing_date"],
+      expiryFields: [
+        "expire_billing_date: string len=0 shape= parsed=empty",
+        "tariff_expired_date: string len=10 shape=####-##-## parsed=2027-01-27",
+      ],
       expiryFieldFound: true,
     },
     {
@@ -148,12 +152,16 @@ b.event("expiryDiagnostics", {
 });
 const modalText = b.d.querySelector("#modalBody").textContent;
 assert(modalText.includes("account_info/get_main_info"), "endpoint listed");
-assert(modalText.includes("tariff.end_date"), "field names listed");
+assert(modalText.includes("tariff_expired_date"), "field names listed");
+assert(
+  modalText.includes("tariff_expired_date: string len=10 shape=####-##-## parsed=2027-01-27"),
+  "expiry field shape and parse result listed",
+);
 assert(modalText.includes("HTTP 404"), "endpoint error listed");
 b.d.querySelector("#copyExpiryDiag").click();
 const copy = b.calls.filter((c) => c[0] === "copyText").at(-1);
 assert(copy, "copy diagnostics calls native clipboard");
-assert(copy[1].text.includes("tariff.end_date"), "copied text has field names");
+assert(copy[1].text.includes("parsed=2027-01-27"), "copied text has expiry shape");
 
 assert.deepEqual(b.errors, []);
 b.dom.window.close();
