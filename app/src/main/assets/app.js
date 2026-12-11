@@ -104,6 +104,7 @@ const state = {
   updateRepository: "",
   automaticUpdates: true,
   libraries: {},
+  libraryComplete: {},
   categories: {},
   pending: {},
   requests: {},
@@ -225,11 +226,57 @@ function setConnected() {
 function library(kind, cat = "*") {
   return state.libraries[kind + ":" + cat];
 }
+function normCategoryId(id) {
+  return id == null ? "" : String(id).trim();
+}
+function libraryIsComplete(kind, cat = "*") {
+  const k = kind + ":" + cat;
+  return !!state.libraryComplete[k] && !state.pending[k];
+}
+// Sidebar counts. The all-items ("*") library may still be streaming
+// (MAC pages), may have ended partial (portal deadline/429), or may not
+// have loaded at all while a single category has — counting only from
+// it showed a false 0 beside categories whose grid was full. Known
+// counts show immediately (they only grow), a category opened on its
+// own contributes its loaded length, ids are compared normalized
+// (number vs string, stray spaces, multi-category items), and an
+// unknown count renders "…" — 0 only once emptiness is actually known.
+function categoryCounter(kind) {
+  const all = library(kind),
+    counts = Object.create(null);
+  if (all)
+    for (const item of all) {
+      const seen = new Set();
+      for (const raw of [
+        item.category,
+        ...(Array.isArray(item.categories) ? item.categories : []),
+      ]) {
+        const id = normCategoryId(raw);
+        if (id && id !== "*" && !seen.has(id)) {
+          seen.add(id);
+          counts[id] = (counts[id] || 0) + 1;
+        }
+      }
+    }
+  const completeAll = libraryIsComplete(kind);
+  return (categoryId) => {
+    const id = normCategoryId(categoryId);
+    if (id === "*")
+      return all && (all.length || completeAll) ? all.length : "…";
+    const own = library(kind, id);
+    const n = Math.max(counts[id] || 0, own ? own.length : 0);
+    if (n > 0) return n;
+    if (completeAll || (own && libraryIsComplete(kind, id))) return 0;
+    return "…";
+  };
+}
 function requestLibrary(kind, cat = "*", refresh = false) {
   if (!state.connected) return;
   if (refresh) {
     for (const key of Object.keys(state.libraries))
       if (key.startsWith(kind + ":")) delete state.libraries[key];
+    for (const key of Object.keys(state.libraryComplete))
+      if (key.startsWith(kind + ":")) delete state.libraryComplete[key];
     for (const key of Object.keys(state.pending))
       if (key.startsWith(kind + ":")) {
         delete state.requests[state.pending[key]];
@@ -248,6 +295,7 @@ function requestLibrary(kind, cat = "*", refresh = false) {
     k + ":" + Date.now() + ":" + Math.random().toString(36).slice(2);
   state.pending[k] = request;
   state.pendingAt[k] = Date.now();
+  state.libraryComplete[k] = false;
   state.requests[request] = { kind, category: cat, items: [], refresh };
   delete state.errors[k];
   call("catalog", { kind, category: cat, request, refresh });
@@ -547,10 +595,7 @@ function bulkCategoryAction(action) {
 function liveBrowserHTML() {
   const all = library("live"),
     categories = state.categories.live || [{ id: "*", name: "كل التصنيفات" }],
-    counts = Object.create(null);
-  if (all)
-    for (const item of all)
-      counts[item.category] = (counts[item.category] || 0) + 1;
+    count = categoryCounter("live");
   const searching = !!state.query.trim();
   let items = searching
     ? all || []
@@ -629,9 +674,13 @@ function liveBrowserHTML() {
           label +
           "<small data-provider>" +
           (filter === "all"
-            ? (all || []).length
+            ? count("*")
             : filter === "favorites"
-              ? (all || state.favoriteChannels).filter((i) => i.favorite).length
+              ? (all || state.favoriteChannels).filter((i) => i.favorite)
+                  .length ||
+                (libraryIsComplete("live") || state.favoriteChannels.length
+                  ? 0
+                  : "…")
               : state.history.filter((i) => i.kind === "live").length) +
           "</small></button>",
       )
@@ -669,11 +718,9 @@ function liveBrowserHTML() {
           esc(c.name) +
           "</span>" +
           categoryLockHTML(c) +
-          (all
-            ? "<small>" +
-              (c.id === "*" ? all.length : counts[c.id] || 0) +
-              "</small>"
-            : "") +
+          "<small>" +
+          count(c.id) +
+          "</small>" +
           "</button>",
       )
       .join("") +
@@ -1192,13 +1239,7 @@ function catalogHTML() {
     const categories = state.categories[page] || [
         { id: "*", name: "كل التصنيفات" },
       ],
-      all = library(page),
-      counts = Object.create(null);
-    if (all)
-      for (const item of all)
-        counts[item.category] = (counts[item.category] || 0) + 1;
-    const count = (c) =>
-      all ? (c.id === "*" ? all.length : counts[c.id] || 0) : null;
+      count = categoryCounter(page);
     html +=
       '<div class="category-select field"><label for="categorySelect">الباقات والتصنيفات</label><select id="categorySelect">' +
       categories
@@ -1210,7 +1251,9 @@ function catalogHTML() {
             (c.id === state.category ? "selected" : "") +
             ">" +
             esc(c.id === "*" ? I18n.translate(c.name) : c.name) +
-            (count(c) === null ? "" : " (" + count(c) + ")") +
+            " (" +
+            count(c.id) +
+            ")" +
             "</option>",
         )
         .join("") +
@@ -1231,7 +1274,9 @@ function catalogHTML() {
             esc(c.name) +
             "</span>" +
             categoryLockHTML(c) +
-            (count(c) === null ? "" : "<small>" + count(c) + "</small>") +
+            "<small>" +
+            count(c.id) +
+            "</small>" +
             "</button>",
         )
         .join("") +
@@ -2271,7 +2316,7 @@ function showForm(mode, p = {}) {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.17.2 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.17.3 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   $("#openLastChannel").checked = state.openLastChannel;
@@ -2408,6 +2453,7 @@ window.NativeEvents = function (raw) {
     state.lastRefresh = d.refreshTimes || {};
     state.connecting = false;
     state.libraries = {};
+    state.libraryComplete = {};
     state.requests = {};
     state.pending = {};
     state.errors = {};
@@ -2429,6 +2475,7 @@ window.NativeEvents = function (raw) {
     state.playbackFocus = null;
     state.queries = {};
     state.libraries = {};
+    state.libraryComplete = {};
     state.pending = {};
     state.requests = {};
     state.history = [];
@@ -2445,10 +2492,22 @@ window.NativeEvents = function (raw) {
     showAccounts();
     render();
   } else if (type === "catalogStart" || type === "episodesStart") {
-    const r = state.requests[d.request];
+    let r = state.requests[d.request];
+    if (!r && d.update && d.kind && d.category) {
+      // Silent background refresh of a disk-cached library: native pushes
+      // the fresh copy so counts/content stop showing the stale snapshot.
+      r = state.requests[d.request] = {
+        kind: d.kind,
+        category: d.category,
+        items: [],
+        update: true,
+      };
+    }
     if (r) {
       r.items = [];
-      r.categories = d.categories || [];
+      r.categories = d.categories || r.categories || [];
+      if (!r.episodes)
+        state.libraryComplete[r.kind + ":" + r.category] = false;
     }
   } else if (type === "catalogChunk" || type === "episodesChunk") {
     const r = state.requests[d.request];
@@ -2457,9 +2516,9 @@ window.NativeEvents = function (raw) {
       // Render progressively: a large first catalogue (series especially)
       // used to show only a spinner until every chunk arrived, which looked
       // like the section had not opened at all.
-      if (!r.episodes && state.page === r.kind) {
+      if (!r.episodes && (state.page === r.kind || r.update)) {
         const k = r.kind + ":" + r.category;
-        if (state.pending[k] === d.request) {
+        if (state.pending[k] === d.request || r.update) {
           state.libraries[k] = [...r.items];
           if (r.categories) state.categories[r.kind] = r.categories;
           // MAC libraries stream in small pages: repaint on the first
@@ -2472,7 +2531,7 @@ window.NativeEvents = function (raw) {
           ) {
             r.renderedAt = r.items.length;
             r.renderedAtTime = Date.now();
-            render();
+            if (state.page === r.kind) render();
           }
         }
       }
@@ -2485,11 +2544,15 @@ window.NativeEvents = function (raw) {
       if (state.page === "episodes") state.episodes = r.items;
     } else {
       const k = r.kind + ":" + r.category;
-      if (state.pending[k] === d.request) {
+      if (state.pending[k] === d.request || r.update) {
         delete state.pending[k];
         delete state.pendingAt[k];
         state.libraries[k] = r.items;
-        state.categories[r.kind] = r.categories || [];
+        // A partial catalogue (MAC deadline/429) must not let unknown
+        // category counts collapse to a false 0.
+        state.libraryComplete[k] = d.complete !== false;
+        if (r.categories && r.categories.length)
+          state.categories[r.kind] = r.categories;
         if (r.refresh) {
           state.refreshing[r.kind] = false;
           state.lastRefresh[r.kind] = Date.now();
@@ -2498,7 +2561,7 @@ window.NativeEvents = function (raw) {
       }
     }
     delete state.requests[d.request];
-    render();
+    if (!r.update || state.page === r.kind) render();
     // Entering a section focuses its first real category (below Favorites /
     // Recently watched). Only when there is no such category does focus fall
     // back to the first content card, as before.
@@ -2556,6 +2619,7 @@ window.NativeEvents = function (raw) {
     state.history = [];
     state.category = "*";
     state.libraries = {};
+    state.libraryComplete = {};
     state.pending = {};
     state.requests = {};
     state.errors = {};
