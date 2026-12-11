@@ -201,7 +201,19 @@ final class SubscriptionExpiry {
     return unknown();
   }
 
-  private static SubscriptionExpiry parseValue(String text, TimeZone zone) {
+  private static SubscriptionExpiry parseValue(String rawText, TimeZone zone) {
+    // Portals in Arabic locales may emit Arabic-Indic digits or NBSP
+    // separators; the diagnostics shape (####-##-## ##:##:##) hides both.
+    StringBuilder normalized = new StringBuilder(rawText.length());
+    for (int i = 0; i < rawText.length(); i++) {
+      char c = rawText.charAt(i);
+      if (c >= '\u0660' && c <= '\u0669') c = (char) ('0' + c - '\u0660');
+      else if (c >= '\u06F0' && c <= '\u06F9') c = (char) ('0' + c - '\u06F0');
+      else if (c >= '\uFF10' && c <= '\uFF19') c = (char) ('0' + c - '\uFF10');
+      else if (c == '\u00A0' || c == '\u202F' || c == '\u2007') c = ' ';
+      normalized.append(c);
+    }
+    String text = normalized.toString().trim();
     if (text.isEmpty()
         || text.equalsIgnoreCase("null")
         || text.equals("0")
@@ -224,7 +236,9 @@ final class SubscriptionExpiry {
             .replaceAll("\\.\\d{1,6}(?= |$)", "")
             .trim();
     for (String candidate : new String[] {text, cleaned}) {
-      SubscriptionExpiry parsed = parseDate(candidate, zone);
+      SubscriptionExpiry parsed = parseIsoComponents(candidate, zone);
+      if (!parsed.status.equals("unknown")) return parsed;
+      parsed = parseDate(candidate, zone);
       if (!parsed.status.equals("unknown")) return parsed;
     }
     // Date embedded in a longer label, e.g. "Expires: 2030-01-01".
@@ -233,6 +247,57 @@ final class SubscriptionExpiry {
     Matcher dotted = Pattern.compile("\\d{2}\\.\\d{2}\\.\\d{4}").matcher(text);
     if (dotted.find()) return parseDate(dotted.group(), zone);
     return unknown();
+  }
+
+  /**
+   * Tolerant yyyy-MM-dd[ HH:mm[:ss]] component parse. Real-portal
+   * diagnostics showed expire_billing_date as len=19
+   * ####-##-## ##:##:## yet strict SimpleDateFormat rejected it, so a
+   * component must be out of strict range: swapped month/day
+   * (yyyy-dd-MM), end-of-day 24:00:00, or a 60 minute/second. Those
+   * are normalised; genuinely impossible dates (month 13 with day 40,
+   * Feb 30, all-zero) stay unknown.
+   */
+  private static SubscriptionExpiry parseIsoComponents(String text, TimeZone zone) {
+    Matcher m =
+        Pattern.compile(
+                "^(\\d{4})-(\\d{1,2})-(\\d{1,2})"
+                    + "(?:[ T](\\d{1,2}):(\\d{1,2})(?::(\\d{1,2}))?)?$")
+            .matcher(text);
+    if (!m.matches()) return unknown();
+    int year = Integer.parseInt(m.group(1));
+    int month = Integer.parseInt(m.group(2));
+    int day = Integer.parseInt(m.group(3));
+    int hour = m.group(4) == null ? 0 : Integer.parseInt(m.group(4));
+    int minute = m.group(5) == null ? 0 : Integer.parseInt(m.group(5));
+    int second = m.group(6) == null ? 0 : Integer.parseInt(m.group(6));
+    if (year < 1970 || year > 2200) return unknown();
+    if (month > 12 && day >= 1 && day <= 12) {
+      int swap = month;
+      month = day;
+      day = swap;
+    }
+    if (month < 1 || month > 12 || day < 1 || day > 31) return unknown();
+    if (hour > 24 || minute > 60 || second > 60) return unknown();
+    if (hour == 24 && (minute != 0 || second != 0)) return unknown();
+    Calendar cal = Calendar.getInstance(zone == null ? TimeZone.getDefault() : zone);
+    cal.setLenient(false);
+    cal.clear();
+    cal.set(year, month - 1, 1, 0, 0, 0);
+    if (day > cal.getActualMaximum(Calendar.DAY_OF_MONTH)) return unknown();
+    cal.set(year, month - 1, day, hour == 24 ? 0 : hour, minute, second);
+    long at;
+    try {
+      at = cal.getTimeInMillis();
+    } catch (Exception e) {
+      // minute/second == 60: roll forward leniently instead.
+      cal.setLenient(true);
+      cal.clear();
+      cal.set(year, month - 1, day, hour == 24 ? 0 : hour, minute, second);
+      at = cal.getTimeInMillis();
+    }
+    if (hour == 24) at += 86400000L;
+    return at > 0 ? new SubscriptionExpiry("dated", at) : unknown();
   }
 
   private static SubscriptionExpiry parseDate(String text, TimeZone zone) {
