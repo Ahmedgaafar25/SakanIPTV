@@ -687,6 +687,7 @@ public final class Provider {
   /** Multi-category membership (Xtream/Stalker category_ids array), trimmed/deduped. */
   static void addCategoryIds(Item item, JSONObject j) {
     JSONArray arr = j.optJSONArray("category_ids");
+    if (arr == null) arr = j.optJSONArray("categories"); // disk-cache form
     if (arr == null) return;
     for (int i = 0; i < arr.length(); i++) {
       String id = arr.optString(i, "").trim();
