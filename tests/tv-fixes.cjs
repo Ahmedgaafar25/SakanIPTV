@@ -119,19 +119,47 @@ function boot() {
   b.event("episodesChunk", { request: epReq, kind: "series", items: episodes });
   b.event("episodesEnd", { request: epReq, kind: "series" });
 
-  const chips = [...b.d.querySelectorAll("[data-season]")];
-  assert.deepEqual(chips.map((c) => c.dataset.season), ["1", "2", "3"]);
-  assert(chips[1].classList.contains("active"), "defaults to last-watched season");
+  // Seasons are ONE dropdown (current + total), not stacked pills.
+  const dropdown = b.d.querySelector("#seasonDropdown");
+  assert(dropdown, "season dropdown rendered");
+  assert.equal(b.d.querySelectorAll("#content [data-season]").length, 0, "no season pills in page");
+  assert(dropdown.textContent.includes("Season 2"), "dropdown shows last-watched season by default");
+  assert(dropdown.textContent.includes("of 3 seasons"), "dropdown shows total seasons");
   let cards = [...b.d.querySelectorAll(".episode-card .open-card")];
   assert.equal(cards.length, 2, "only season 2 episodes shown");
   assert(cards[0].textContent.includes("Second"));
   assert(!cards[0].textContent.includes("S2 ·"), "redundant S-prefix stripped");
 
-  chips[0].click();
+  // Opening lists every season with counts; current checked + focused.
+  dropdown.focus();
+  dropdown.click();
+  await new Promise((r) => setTimeout(r, 140));
+  const options = [...b.d.querySelectorAll("#modalBody [data-season]")];
+  assert.deepEqual(options.map((c) => c.dataset.season), ["1", "2", "3"]);
+  assert(options[1].classList.contains("active"), "current season highlighted");
+  assert(options[1].textContent.includes("✓"), "current season checkmarked");
+  assert(options[1].textContent.includes("2 episodes"), "episode count per season");
+  assert.equal(b.d.activeElement.dataset.season, "2", "initial focus on current season");
+  b.key("ArrowDown");
+  assert.equal(b.d.activeElement.dataset.season, "3", "DPAD walks season options");
+  // Back/Escape closes unchanged and returns focus to the dropdown.
+  b.key("Escape");
+  assert.equal(b.d.querySelectorAll("#modalBody [data-season]").length, 0, "picker closed");
+  assert.equal(b.d.activeElement.id, "seasonDropdown", "focus back on dropdown");
+  assert(b.d.querySelector("#seasonDropdown").textContent.includes("Season 2"), "season unchanged after back");
+
+  // Selecting a season loads its episodes and focuses the first one.
+  b.d.querySelector("#seasonDropdown").click();
+  await new Promise((r) => setTimeout(r, 140));
+  b.d.querySelector('#modalBody [data-season="1"]').click();
   cards = [...b.d.querySelectorAll(".episode-card .open-card")];
   assert.equal(cards.length, 2, "season 1 filter");
   assert(cards[0].textContent.includes("Pilot"));
-  b.d.querySelector('[data-season="3"]').click();
+  assert.equal(b.d.activeElement, cards[0], "focus on first episode after select");
+  assert(b.d.querySelector("#seasonDropdown").textContent.includes("Season 1"));
+  b.d.querySelector("#seasonDropdown").click();
+  await new Promise((r) => setTimeout(r, 140));
+  b.d.querySelector('#modalBody [data-season="3"]').click();
   cards = [...b.d.querySelectorAll(".episode-card .open-card")];
   assert.equal(cards.length, 1, "season 3 filter");
   assert(cards[0].textContent.includes("Finale"));
@@ -153,6 +181,7 @@ function boot() {
   });
   b.event("episodesEnd", { request: epReq2, kind: "series" });
   assert.equal(b.d.querySelectorAll("[data-season]").length, 0);
+  assert.equal(b.d.querySelector("#seasonDropdown"), null, "single-season: no dropdown clutter");
   assert.equal(b.d.querySelectorAll(".episode-card .open-card").length, 1);
 
   // Back from a series opened inside a category returns to THAT category
@@ -262,7 +291,7 @@ function boot() {
   assert.deepEqual(b.errors, []);
   b.dom.window.close();
   console.log(
-    "TV fixes checks passed: series first-open + progressive render, season picker/default/filter, settings arrow navigation through selects",
+    "TV fixes checks passed: series first-open + progressive render, season dropdown/default/filter/back, settings arrow navigation through selects",
   );
 })().catch((e) => {
   console.error(e);

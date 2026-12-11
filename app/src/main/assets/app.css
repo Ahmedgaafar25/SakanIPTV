@@ -2348,7 +2348,7 @@ html[data-theme="dark"] .recent-card:focus-within {
 }
 
 /* 1.16.3: refresh control separated from its section tile, unmistakable
-   focus in both themes, visible modal focus, season picker chips. */
+   focus in both themes, visible modal focus, season picker. */
 .home-section {
   background: transparent;
   border: 0;
@@ -2467,45 +2467,100 @@ html[data-theme="dark"] .modal-card select:focus-visible {
 }
 .season-picker {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem;
   margin: 0.7rem 0 0.2rem;
 }
-.season-chip {
-  min-height: 2.6rem;
-  padding: 0.5rem 1.1rem;
+/* 1.17.2: one compact season dropdown instead of stacked season pills,
+   so a 20-season series takes a single row; the list opens as a grid. */
+.season-dropdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: 100%;
+  min-height: 2.9rem;
+  padding: 0.55rem 1.1rem;
   border-radius: 999px;
   border: 2px solid #7d9bbd;
   background: #ffffffb3;
   color: #1d3a5f;
   font-weight: 700;
+  cursor: pointer;
 }
-.season-chip.active {
-  background: #315fa9;
-  border-color: #315fa9;
-  color: #fff;
+.season-dropdown-total {
+  font-weight: 600;
+  opacity: 0.75;
+  font-size: 0.88em;
 }
-.season-chip:focus,
-.season-chip:focus-visible {
+.season-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.season-chevron svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+.season-dropdown:focus,
+.season-dropdown:focus-visible {
   outline: 3px solid #315fa9;
   outline-offset: 3px;
   box-shadow: 0 0 0 6px #90b4f566;
 }
-html[data-theme="dark"] .season-chip {
+html[data-theme="dark"] .season-dropdown {
   background: #22395e;
   border-color: #5b7fae;
   color: #eef4fd;
 }
-html[data-theme="dark"] .season-chip.active {
+html[data-theme="dark"] .season-dropdown:focus,
+html[data-theme="dark"] .season-dropdown:focus-visible {
+  outline: 3px solid #f5c542;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px #f5c54255;
+}
+.season-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+.season-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  min-height: 3.4rem;
+  padding: 0.6rem 0.5rem;
+  border-radius: 0.8rem;
+  border: 2px solid #7d9bbd;
+  background: #ffffffb3;
+  color: #1d3a5f;
+  font-weight: 700;
+  cursor: pointer;
+}
+.season-option small {
+  font-weight: 600;
+  opacity: 0.75;
+}
+.season-option.active {
+  background: #315fa9;
+  border-color: #315fa9;
+  color: #fff;
+}
+.season-check {
+  margin-inline-end: 0.3rem;
+}
+html[data-theme="dark"] .season-option {
+  background: #22395e;
+  border-color: #5b7fae;
+  color: #eef4fd;
+}
+html[data-theme="dark"] .season-option.active {
   background: #f5c542;
   border-color: #f5c542;
   color: #1a1400;
 }
-html[data-theme="dark"] .season-chip:focus,
-html[data-theme="dark"] .season-chip:focus-visible {
-  outline: 3px solid #f5c542;
-  outline-offset: 3px;
-  box-shadow: 0 0 0 6px #f5c54255;
+@media (max-width: 700px) {
+  .season-grid {
+    grid-template-columns: repeat(auto-fill, minmax(6.8rem, 1fr));
+  }
 }
 @media (max-width: 700px) {
   .section-refresh {

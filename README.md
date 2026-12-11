@@ -271,6 +271,18 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.2 — Season dropdown
+
+- The episodes screen no longer stacks one pill per season (a 20-season
+  series filled the screen). Seasons are now a single compact dropdown
+  showing the current season and the total (e.g. «الموسم 6 · من 6 مواسم» /
+  "Season 6 of 6 seasons"). Activating it opens a scrollable grid of all
+  seasons with episode counts; the current season is checkmarked and
+  focused first, remote/touch can walk every entry, Back closes without
+  changing, and selecting a season loads its episodes and focuses the
+  first one. The last-watched-season default is unchanged, and
+  single-season series show no dropdown at all.
+
 ## Version 1.17.1 — Back returns to the same category
 
 - Opening a series from a category (e.g. Egyptian series), Favorites,
