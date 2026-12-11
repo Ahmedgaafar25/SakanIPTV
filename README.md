@@ -280,6 +280,10 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   subscription endpoints, and account info by profile id, and accepts
   a date-like value stashed in the `phone`/`comment` fields (bare
   phone numbers are never mistaken for a date).
+- Player remote focus is now unmistakable over bright video: focused
+  controls (centre prev/rewind/play/forward/next, top-right buttons,
+  gear, seek bar, Episodes/Aspect/Speed/Next row) get a solid
+  app-yellow fill/ring with dark outline and a slight scale.
 - Expiry diagnostics now also show the actual values of date/id
   fields only (`expire_billing_date`, `tariff_expired_date`, `created`,
   `last_active`, `tariff_plan_id`, date-like `phone`/`comment`) so the
