@@ -165,4 +165,30 @@ assert(copy[1].text.includes("parsed=2027-01-27"), "copied text has expiry shape
 
 assert.deepEqual(b.errors, []);
 b.dom.window.close();
+
+// 1.18.1: Home expiry refresh + known date never overwritten by unknown.
+{
+  const c = boot();
+  c.event("state", { deviceMode: "tv", accounts: [] });
+  c.event("connected", { key: "mac1", name: "Mac", mode: "MAC" });
+  const at = Date.UTC(2027, 0, 27);
+  c.event("subscription", { key: "mac1", expiry: { status: "dated", at } });
+  assert(
+    c.d.querySelector(".subscription-line").textContent.includes("2027"),
+    "dated expiry shows on Home",
+  );
+  c.event("subscription", { key: "mac1", expiry: { status: "unknown", at: 0 } });
+  assert(
+    c.d.querySelector(".subscription-line").textContent.includes("2027"),
+    "later unknown does not overwrite known date",
+  );
+  const before = c.calls.filter((x) => x[0] === "subscription").length;
+  c.d.querySelector('[data-page="home"]').click();
+  assert(
+    c.calls.filter((x) => x[0] === "subscription").length > before,
+    "opening Home requests an expiry refresh",
+  );
+  assert.deepEqual(c.errors, []);
+  c.dom.window.close();
+}
 console.log("expiry-diagnostics: ok");
