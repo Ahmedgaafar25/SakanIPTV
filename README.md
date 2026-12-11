@@ -271,6 +271,22 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.4 — MAC expiry in phone/comment text
+
+- Diagnostics v2 proved the real portal returns
+  `expire_billing_date = 0000-00-00 00:00:00`, `tariff_expired_date`
+  null and `tariff_plan_id = 0`, while `get_main_info` returns only
+  `{mac, phone}` — yet other players show the expiry. The date is
+  now also read when embedded in `phone`/`comment`/`name`/`fname`
+  text in any common format (`27.01.2027`, `27/01/2027`,
+  `2027-01-27`, keyword-adjacent epoch); real phone numbers never
+  false-positive.
+- The expiry walk also tries `account_info/get_billing_info`,
+  `billing/get_billing_info` and `stb/get_modules`.
+- Expiry diagnostics v3 show the `phone`/`comment` values (your own
+  account text, labelled) and the captured handshake reply's field
+  names/date-like values; host/MAC/token/passwords never appear.
+
 ## Version 1.18.3 — MAC expiry from tariff plan / phone field
 
 - Diagnostics on 1.18.2 still showed `expire_billing_date` len=19
