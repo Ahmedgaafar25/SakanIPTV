@@ -532,9 +532,14 @@ public final class Provider {
   }
 
   private String[][] macExpiryAttempts() {
+    // get_profile first: it is the endpoint that actually carries
+    // tariff_expired_date/expire_billing_date on real portals (the
+    // diagnostics walk proved get_main_info returns only mac/phone
+    // there), so Home gets the date in one round trip instead of
+    // waiting behind account_info timeouts.
     return new String[][] {
-      {"account_info", "get_main_info", ""},
       {"stb", "get_profile", profileExtra()},
+      {"account_info", "get_main_info", ""},
       {"account_info", "get_account_info", ""},
       {"tariff", "get_tariff_plan", ""},
       {"stb", "get_main_info", ""},
@@ -561,8 +566,8 @@ public final class Provider {
     if (expiry.status.equals("unknown")) {
       forceRehandshake();
       String[][] retry = {
-        {"account_info", "get_main_info", ""},
-        {"stb", "get_profile", profileExtra()}
+        {"stb", "get_profile", profileExtra()},
+        {"account_info", "get_main_info", ""}
       };
       for (String[] attempt : retry) {
         if (tryExpiryEndpoint(endpoint, attempt, " (after re-handshake)",
@@ -578,8 +583,8 @@ public final class Provider {
                   : "";
       if (!sibling.isEmpty() && !sibling.equals(endpoint)) {
         String[][] retry = {
-          {"account_info", "get_main_info", ""},
-          {"stb", "get_profile", profileExtra()}
+          {"stb", "get_profile", profileExtra()},
+          {"account_info", "get_main_info", ""}
         };
         for (String[] attempt : retry) {
           if (tryExpiryEndpoint(sibling, attempt, " (alternate portal path)",
