@@ -271,6 +271,17 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.18.5 — MAC expiry month-name text in phone field
+
+- Diagnostics v3 solved it: the real portal's `get_main_info`
+  returns `phone = "January 27? 2027? 12:59 am"` — the expiry as
+  month-name text (`?` is a comma/encoding artifact), while
+  `expire_billing_date` is a zero date. Month-name dates are now
+  parsed from free text in English (full/abbreviated) and Arabic,
+  either order, with `, ? . - /` separators and optional time, so
+  Home shows the expiry date and days remaining. Diagnostics show
+  the phone field's parse result.
+
 ## Version 1.18.4 — MAC expiry in phone/comment text
 
 - Diagnostics v2 proved the real portal returns
