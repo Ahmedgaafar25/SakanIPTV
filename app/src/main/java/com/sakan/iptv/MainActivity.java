@@ -363,7 +363,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.18.0")
+              .put("version", "1.18.1")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -2013,19 +2013,28 @@ public class MainActivity extends Activity {
           }
           main.post(
               () -> {
-                if (generation != accountGeneration || destroyed) return;
+                // Always clear the in-flight flag, even if the account
+                // changed mid-refresh: a stuck flag silently blocked
+                // every later expiry refresh (Home stayed "not supplied"
+                // after app updates / account switches).
                 subscriptionRefreshing = false;
+                if (generation != accountGeneration || destroyed) return;
                 try {
+                  JSONObject shown = client.expiry.json();
                   if (!client.expiry.status.equals("unknown"))
                     getSharedPreferences("subscription_expiry", 0)
                         .edit()
-                        .putString(key, client.expiry.json().toString())
+                        .putString(key, shown.toString())
                         .apply();
+                  else {
+                    // Never overwrite a known date with "unknown".
+                    String cached =
+                        getSharedPreferences("subscription_expiry", 0).getString(key, "");
+                    if (!cached.isEmpty()) shown = new JSONObject(cached);
+                  }
                   emit(
                       "subscription",
-                      new JSONObject()
-                          .put("key", accountKey())
-                          .put("expiry", client.expiry.json()));
+                      new JSONObject().put("key", accountKey()).put("expiry", shown));
                 } catch (Exception ignored) {
                 }
               });
@@ -4612,11 +4621,34 @@ public class MainActivity extends Activity {
   }
 
   private void closeSyncDialog() {
+    // Capture the dialog to dismiss NOW. Posting a runnable that reads
+    // the syncDialog field later raced with callers that immediately
+    // assign a new dialog (showSyncQr, syncMessage, ...): the posted
+    // runnable then dismissed the NEW dialog, so the QR screen opened
+    // and closed within a second on the TV.
+    AlertDialog target = syncDialog;
+    syncDialog = null;
+    if (target == null) return;
     main.post(
         () -> {
-          if (syncDialog != null && syncDialog.isShowing()) syncDialog.dismiss();
-          syncDialog = null;
-          syncStatusText = null;
+          if (target.isShowing()) target.dismiss();
+        });
+  }
+
+  /** Sync failure that stays on screen with a retry, instead of vanishing. */
+  private void syncErrorRetry(String message, Runnable retry) {
+    main.post(
+        () -> {
+          if (destroyed) return;
+          closeSyncDialog();
+          syncDialog =
+              new AlertDialog.Builder(this)
+                  .setTitle(tr("Sync with another device", "المزامنة مع جهاز آخر"))
+                  .setMessage(message)
+                  .setCancelable(false)
+                  .setPositiveButton(tr("Retry", "حاول مرة أخرى"), (d, w) -> retry.run())
+                  .setNegativeButton(tr("Cancel", "إلغاء"), null)
+                  .show();
         });
   }
 
@@ -4890,10 +4922,15 @@ public class MainActivity extends Activity {
     try {
       port = syncEngine.startServer(session, syncListener());
     } catch (Exception e) {
-      syncMessage(
+      syncErrorRetry(
           tr(
-              "Could not start the local sync server on this device.",
-              "تعذر بدء خادم المزامنة المحلي على هذا الجهاز."));
+              "Could not start the local sync server on this device. ("
+                  + e.getClass().getSimpleName()
+                  + ") Check the Wi-Fi connection and try again.",
+              "تعذر بدء خادم المزامنة المحلي على هذا الجهاز. ("
+                  + e.getClass().getSimpleName()
+                  + ") راجع اتصال الواي فاي وحاول مرة أخرى."),
+          this::showSyncQr);
       return;
     }
     String qrText;
@@ -4911,7 +4948,11 @@ public class MainActivity extends Activity {
           bitmap.setPixel(x, y, matrix.get(x, y) ? Color.BLACK : Color.WHITE);
     } catch (Exception e) {
       syncEngine.stop();
-      syncMessage(tr("Could not create the sync QR code.", "تعذر إنشاء رمز QR للمزامنة."));
+      syncErrorRetry(
+          tr(
+              "Could not create the sync QR code. (" + e.getClass().getSimpleName() + ")",
+              "تعذر إنشاء رمز QR للمزامنة. (" + e.getClass().getSimpleName() + ")"),
+          this::showSyncQr);
       return;
     }
     LinearLayout layout = new LinearLayout(this);
