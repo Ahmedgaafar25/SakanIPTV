@@ -2809,3 +2809,140 @@ html[data-theme="dark"] .bulk-action:focus-visible {
   outline: 3px solid #f5c542;
   box-shadow: 0 0 0 6px #f5c54255;
 }
+
+/* Movie/series/episode synopsis (1.17.4). */
+.card-tools {
+  opacity: 1;
+  pointer-events: auto;
+  background: transparent;
+  padding: 0;
+}
+.card-info {
+  display: grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  border-radius: 50%;
+  background: #0b2b40b8;
+  color: #fff;
+}
+.card-info svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+.episode-synopsis {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding: 0 0.5rem 0.5rem;
+  background: #194e6666;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: #dcecf3;
+}
+.series-overview {
+  display: flex;
+  gap: 0.9rem;
+  align-items: flex-start;
+  margin: 0.4rem 0.25rem 0.7rem;
+  padding: 0.8rem;
+  border-radius: 0.5rem;
+  background: #194e6633;
+  color: #eaf4f9;
+}
+.series-overview-poster {
+  width: 4.5rem;
+  aspect-ratio: 2/3;
+  object-fit: cover;
+  border-radius: 0.3rem;
+  flex-shrink: 0;
+}
+.series-overview-body {
+  min-width: 0;
+  flex: 1;
+}
+.series-overview-meta {
+  margin: 0 0 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #ffd75e;
+}
+.series-overview-plot {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.series-overview-plot.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.series-overview-plot.muted,
+.detail-plot.muted,
+.detail-loading {
+  opacity: 0.75;
+}
+.series-overview-people {
+  margin: 0.45rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+.overview-toggle {
+  margin-top: 0.3rem;
+  padding: 0.25rem 0.6rem;
+}
+.detail-backdrop {
+  display: block;
+  width: 100%;
+  max-height: 11rem;
+  object-fit: cover;
+  border-radius: 0.5rem;
+  margin-bottom: 0.8rem;
+}
+.detail-plot-title {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+.detail-plot {
+  margin: 0 0 0.6rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  max-height: 14rem;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.detail-plot .spinner,
+.detail-loading .spinner {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: 0.4rem;
+}
+.detail-error {
+  color: #b3261e;
+  font-size: 0.85rem;
+}
+html[data-theme="dark"] .series-overview {
+  background: #18274099;
+  color: #eef4fd;
+}
+html[data-theme="dark"] .episode-synopsis {
+  background: #18274099;
+  color: #c9d8ee;
+}
+html[data-theme="dark"] .detail-error {
+  color: #ffb4ab;
+}
+/* Info button focus: card frame stays the single focus frame. */
+.card-info:focus,
+.card-info:focus-visible,
+html[data-theme="dark"] .card-info:focus,
+html[data-theme="dark"] .card-info:focus-visible {
+  outline: none;
+  background: #f5c542;
+  color: #14202e;
+}

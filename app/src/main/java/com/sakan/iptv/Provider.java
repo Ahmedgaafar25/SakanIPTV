@@ -23,6 +23,7 @@ public final class Provider {
     public int episodeNumber = 0;
     public String seriesNumbers = "";
     public String year = "", genre = "", cast = "", director = "", duration = "", parent = "";
+    public String backdrop = "";
     /** Extra categories this item belongs to (Xtream category_ids), beyond {@link #category}. */
     public final List<String> categories = new ArrayList<>();
 
@@ -47,6 +48,7 @@ public final class Provider {
           .put("cast", cast)
           .put("director", director)
           .put("duration", duration)
+          .put("backdrop", backdrop)
           .put("parent", parent)
           .put("parentId", parentId)
           .put("parentCover", parentCover)
@@ -656,6 +658,25 @@ public final class Provider {
         || !seriesNumbers(j).isEmpty();
   }
 
+  /** Stalker duration spellings: minutes in time/length, or a ready string. */
+  static String macDuration(JSONObject j) {
+    String raw = value(j, "duration", value(j, "time", value(j, "length", "")));
+    return raw.matches("\\d+") ? raw + " min" : raw;
+  }
+
+  /** First backdrop URL from Xtream backdrop_path (array or string). */
+  static String firstBackdrop(JSONObject j) {
+    JSONArray arr = j.optJSONArray("backdrop_path");
+    if (arr != null) {
+      for (int i = 0; i < arr.length(); i++) {
+        String url = arr.optString(i, "").trim();
+        if (!url.isEmpty() && !url.equalsIgnoreCase("null")) return url;
+      }
+      return "";
+    }
+    return value(j, "backdrop_path", value(j, "backdrop", ""));
+  }
+
   static Item macItem(JSONObject j, String category, boolean folder) {
     // Portals spell the row's category differently (category_id, genre_id,
     // category) and some omit it; falling back to the requested "*" made
@@ -674,10 +695,15 @@ public final class Provider {
             "",
             folder);
     item.cover = macCover(j);
-    item.plot = value(j, "description", value(j, "plot", ""));
+    item.plot = value(j, "description", value(j, "plot", value(j, "about", "")));
     item.year = value(j, "year", "");
     item.genre = value(j, "genres_str", value(j, "genre", ""));
-    item.rating = value(j, "rating_imdb", value(j, "rating", ""));
+    item.rating =
+        value(j, "rating_imdb", value(j, "rating_kinopoisk", value(j, "rating", "")));
+    item.cast = value(j, "actors", value(j, "cast", ""));
+    item.director = value(j, "director", "");
+    item.duration = macDuration(j);
+    item.backdrop = value(j, "screenshot_uri", value(j, "backdrop", ""));
     item.censored = j.optInt("censored", 0) == 1;
     item.seriesNumbers = joinNumbers(seriesNumbers(j));
     addCategoryIds(item, j);
@@ -774,6 +800,9 @@ public final class Provider {
         item.censored = j.optInt("is_adult", 0) == 1;
         item.year = j.optString("year", j.optString("releaseDate", ""));
         item.genre = j.optString("genre", "");
+        item.cast = value(j, "cast", value(j, "actors", ""));
+        item.director = value(j, "director", "");
+        item.backdrop = firstBackdrop(j);
         addCategoryIds(item, j);
         list.add(item);
       }
@@ -1231,7 +1260,14 @@ public final class Provider {
     Item episode =
         macEpisode(series, value(j, "id", ""), title, j.optString("cmd", ""), macCover(j),
             season, number);
-    episode.plot = value(j, "description", value(j, "plot", ""));
+    episode.plot = value(j, "description", value(j, "plot", value(j, "about", "")));
+    episode.year = value(j, "year", "");
+    episode.genre = value(j, "genres_str", value(j, "genre", ""));
+    episode.rating =
+        value(j, "rating_imdb", value(j, "rating_kinopoisk", value(j, "rating", "")));
+    episode.cast = value(j, "actors", value(j, "cast", ""));
+    episode.director = value(j, "director", "");
+    episode.duration = macDuration(j);
     list.add(episode);
   }
 
@@ -1357,6 +1393,7 @@ public final class Provider {
     i.cast = j.optString("cast");
     i.director = j.optString("director");
     i.duration = j.optString("duration");
+    i.backdrop = j.optString("backdrop");
     i.cover = j.optString("cover");
     i.parent = j.optString("parent");
     i.parentId = j.optString("parentId");
@@ -1382,23 +1419,61 @@ public final class Provider {
     item.direct = value(info, "direct_source", item.direct);
     if (!value(info, "container_extension", "").isEmpty())
       item.ext = mediaExtension(value(info, "container_extension", item.ext));
-    item.plot = info.optString("plot", info.optString("description", item.plot));
+    // Only non-empty server values overwrite catalogue metadata: some panels
+    // send plot:"" in info while the catalogue row carried the synopsis.
+    item.plot =
+        value(info, "plot", value(info, "description", value(info, "about", item.plot)));
     item.cover =
         value(info, "movie_image", value(info, "cover_big", value(info, "cover", item.cover)));
+    String backdrop = firstBackdrop(info);
+    if (!backdrop.isEmpty()) item.backdrop = backdrop;
     item.durationSeconds = info.optLong("duration_secs", item.durationSeconds);
-    item.year =
-        info.optString(
-            "releasedate", info.optString("releaseDate", info.optString("year", item.year)));
-    item.genre = info.optString("genre", item.genre);
-    item.cast = info.optString("cast", info.optString("actors", item.cast));
-    item.director = info.optString("director", item.director);
-    item.rating = info.optString("rating", item.rating);
-    item.duration = info.optString("duration", item.duration);
+    String released =
+        value(
+            info,
+            "releasedate",
+            value(info, "releaseDate", value(info, "year", item.year)));
+    java.util.regex.Matcher year = java.util.regex.Pattern.compile("(19|20)\\d{2}").matcher(released);
+    item.year = year.find() ? year.group() : released;
+    item.genre = value(info, "genre", item.genre);
+    item.cast = value(info, "cast", value(info, "actors", item.cast));
+    item.director = value(info, "director", item.director);
+    item.rating = value(info, "rating", value(info, "rating_5based", item.rating));
+    item.duration =
+        value(info, "duration", value(info, "episode_run_time", item.duration));
+  }
+
+  /** Per-item details cache so reopening info does not refetch the panel. */
+  private final Map<String, Item> detailsCache = new ConcurrentHashMap<>();
+
+  private void applyCachedDetails(Item item, Item cached) {
+    if (!cached.plot.isEmpty()) item.plot = cached.plot;
+    if (!cached.cover.isEmpty()) item.cover = cached.cover;
+    if (!cached.backdrop.isEmpty()) item.backdrop = cached.backdrop;
+    if (!cached.year.isEmpty()) item.year = cached.year;
+    if (!cached.genre.isEmpty()) item.genre = cached.genre;
+    if (!cached.cast.isEmpty()) item.cast = cached.cast;
+    if (!cached.director.isEmpty()) item.director = cached.director;
+    if (!cached.rating.isEmpty()) item.rating = cached.rating;
+    if (!cached.duration.isEmpty()) item.duration = cached.duration;
+    if (cached.durationSeconds > 0) item.durationSeconds = cached.durationSeconds;
+    if (!cached.direct.isEmpty()) item.direct = cached.direct;
+    item.ext = cached.ext;
+    item.playbackResolved = item.playbackResolved || cached.playbackResolved;
   }
 
   public Item details(Item item, String kind) throws Exception {
+    // MAC/M3U metadata rides on the catalogue row itself; Xtream episodes
+    // already carry info.plot from get_series_info. Only Xtream movie and
+    // series-folder info needs a lazy panel fetch (cached per item).
     if (m3uMode || macMode || kind.equals("live") || kind.equals("series") && !item.folder)
       return item;
+    String cacheKey = kind + ":" + item.id;
+    Item cached = detailsCache.get(cacheKey);
+    if (cached != null) {
+      applyCachedDetails(item, cached);
+      return item;
+    }
     JSONObject result =
         (JSONObject)
             request(
@@ -1413,6 +1488,7 @@ public final class Provider {
       item.direct = value(data, "direct_source", item.direct);
       item.playbackResolved = true;
     }
+    detailsCache.put(cacheKey, item);
     return item;
   }
 

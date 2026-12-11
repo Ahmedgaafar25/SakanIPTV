@@ -805,7 +805,12 @@ public class MainActivity extends Activity {
                   if (g == accountGeneration)
                     emit("details", result.json(kind, favorite(kind, result)));
                 } catch (Exception e) {
-                  if (g == accountGeneration) emit("detailsError", json("message", safe(e)));
+                  if (g == accountGeneration)
+                    emit(
+                        "detailsError",
+                        json("message", safe(e))
+                            .put("kind", kind)
+                            .put("uid", (item.folder ? "folder:" : "item:") + item.id));
                 }
               });
           break;
@@ -2847,8 +2852,12 @@ public class MainActivity extends Activity {
           String[] labels = new String[season.size()];
           int selected = -1;
           for (int i = 0; i < season.size(); i++) {
+            String plot = season.get(i).plot == null ? "" : season.get(i).plot.trim();
+            if (plot.length() > 110) plot = plot.substring(0, 110).trim() + "…";
             labels[i] =
-                (season.get(i).id.equals(current.id) ? "▶ " : "") + season.get(i).name;
+                (season.get(i).id.equals(current.id) ? "▶ " : "")
+                    + season.get(i).name
+                    + (plot.isEmpty() ? "" : "\n" + plot);
             if (season.get(i).id.equals(current.id)) selected = i;
           }
           String title =

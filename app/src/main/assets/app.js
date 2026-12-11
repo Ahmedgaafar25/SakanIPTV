@@ -26,6 +26,7 @@ const icons = {
   edit: '<path d="m4 16 12-12 4 4L8 20H4Zm10-10 4 4"/>',
   trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
   check: '<path d="m5 12 4 4L20 5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".8" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
 };
@@ -101,6 +102,8 @@ const state = {
   smartReconnect: true,
   pip: true,
   detailItem: null,
+  detailLoading: false,
+  detailError: "",
   updateRepository: "",
   automaticUpdates: true,
   libraries: {},
@@ -116,6 +119,8 @@ const state = {
   episodeSeasonCounts: {},
   seasonPickerSig: "",
   episodeParentId: "",
+  episodeSeries: null,
+  episodeOverviewExpanded: false,
   pendingAt: {},
   pendingCategoryFocus: null,
   episodeReturn: null,
@@ -445,6 +450,7 @@ function backFromEpisodes() {
   state.episodes = null;
   state.episodeSeason = null;
   state.episodeParentId = "";
+  state.episodeSeries = null;
   state.limit = ctx.limit;
   state.pendingCategoryFocus = null;
   const items = sectionItems("series");
@@ -835,8 +841,22 @@ function card(item, kind) {
         "</small></span>"
       : '<span class="content-name" data-provider>' +
         esc(displayName(item, kind)) +
-        "</span>") +
+        "</span>" +
+        (kind === "series" && !item.folder && item.plot
+          ? '<span class="episode-synopsis" data-provider>' +
+            esc(item.plot) +
+            "</span>"
+          : "")) +
     "</button>" +
+    (kind === "vod" || kind === "series"
+      ? '<span class="card-tools"><button type="button" class="card-info" data-details="' +
+        esc(item.uid) +
+        '" data-kind="' +
+        kind +
+        '" aria-label="التعريف">' +
+        icon("info") +
+        "</button></span>"
+      : "") +
     watchBar(item, kind) +
     "</article>"
   );
@@ -1115,6 +1135,57 @@ function sectionItems(kind) {
   }
   return library(kind, state.category) || [];
 }
+function seriesOverviewHTML() {
+  const item = state.episodeSeries;
+  if (!item) return "";
+  const meta = [
+    item.year,
+    item.rating ? "★ " + item.rating : "",
+    item.genre,
+    item.duration,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const plot = (item.plot || "").trim(),
+    long = plot.length > 220,
+    expanded = state.episodeOverviewExpanded;
+  const people = [
+    item.director
+      ? 'المخرج: <span data-provider>' + esc(item.director) + "</span>"
+      : "",
+    item.cast ? 'الممثلون: <span data-provider>' + esc(item.cast) + "</span>" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    '<section class="series-overview" aria-label="نبذة المسلسل">' +
+    (safeLogo(item.cover)
+      ? '<img class="series-overview-poster" src="' +
+        esc(safeLogo(item.cover)) +
+        '" alt="" referrerpolicy="no-referrer">'
+      : "") +
+    '<div class="series-overview-body">' +
+    (meta
+      ? '<p class="series-overview-meta" data-provider>' + esc(meta) + "</p>"
+      : "") +
+    (plot
+      ? '<p class="series-overview-plot' +
+        (long && !expanded ? " clamped" : "") +
+        '" data-provider>' +
+        esc(plot) +
+        "</p>" +
+        (long
+          ? '<button type="button" class="quiet overview-toggle" id="overviewToggle" aria-expanded="' +
+            expanded +
+            '">' +
+            (expanded ? "عرض أقل" : "عرض المزيد") +
+            "</button>"
+          : "")
+      : '<p class="series-overview-plot muted">لا يوجد تعريف متاح من السيرفر.</p>') +
+    (people ? '<p class="series-overview-people">' + people + "</p>" : "") +
+    "</div></section>"
+  );
+}
 function catalogHTML() {
   if (state.page === "live") return liveBrowserHTML();
   const page = state.page,
@@ -1235,6 +1306,7 @@ function catalogHTML() {
       (ar ? "من " + seasons.length + " مواسم" : "of " + seasons.length + " seasons") +
       '</span><span class="season-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></svg></span></button></div>';
   }
+  if (episodes) html += seriesOverviewHTML();
   if (!episodes) {
     const categories = state.categories[page] || [
         { id: "*", name: "كل التصنيفات" },
@@ -1670,6 +1742,12 @@ function wireContent() {
   );
   $("#seasonDropdown") &&
     ($("#seasonDropdown").onclick = () => showSeasonPicker());
+  $("#overviewToggle") &&
+    ($("#overviewToggle").onclick = () => {
+      state.episodeOverviewExpanded = !state.episodeOverviewExpanded;
+      render();
+      $("#overviewToggle")?.focus({ preventScroll: true });
+    });
   $("#organizeCatalog") && ($("#organizeCatalog").onclick = showCatalogMenu);
   document
     .querySelectorAll("[data-guide]")
@@ -1865,6 +1943,8 @@ function openItem(item, kind) {
     state.episodeParentId = item.id || "";
     state.playbackFocus = { page: "series", kind: "series", uid: item.uid };
     state.episodeTitle = item.name;
+    state.episodeSeries = item;
+    state.episodeOverviewExpanded = false;
     state.query = state.queries.episodes || "";
     const request = "episodes:" + Date.now();
     state.requests[request] = { kind: "series", items: [], episodes: true };
@@ -1887,35 +1967,59 @@ function openItem(item, kind) {
 function showDetails(item, kind, fetch = true) {
   state.playbackFocus = { page: state.page, kind, uid: item.uid };
   state.detailItem = { uid: item.uid, kind };
+  if (fetch) {
+    state.detailLoading = true;
+    state.detailError = "";
+  }
   const saved = watchEntry(item, kind);
   const fields = [
     ["السنة", item.year],
+    ["التقييم", item.rating ? "★ " + item.rating : ""],
     ["النوع", item.genre],
     ["المدة", item.duration],
     ["المخرج", item.director],
     ["الممثلون", item.cast],
   ].filter((pair) => pair[1]);
+  const plot = (item.plot || "").trim();
+  const plotHTML = plot
+    ? '<p class="detail-plot" data-provider>' + esc(plot) + "</p>"
+    : state.detailLoading
+      ? '<p class="detail-plot muted"><span class="spinner"></span> جارٍ تحميل التعريف…</p>'
+      : '<p class="detail-plot muted">لا يوجد تعريف متاح من السيرفر.</p>';
   showModal(
     "details",
-    '<div class="eyebrow">' +
+    (safeLogo(item.backdrop)
+      ? '<img class="detail-backdrop" src="' +
+        esc(safeLogo(item.backdrop)) +
+        '" alt="" referrerpolicy="no-referrer">'
+      : "") +
+      '<div class="eyebrow">' +
       (item.parent
         ? "<span data-provider>" + esc(item.parent) + "</span>"
         : kind === "series"
-          ? "حلقة"
+          ? item.folder
+            ? "مسلسل"
+            : "حلقة"
           : "من مكتبتك") +
       "</div><h2 data-provider>" +
-      esc(item.name) +
+      esc(displayName(item, kind)) +
       '</h2><div class="detail-art">' +
       (safeLogo(item.cover)
         ? '<img class="detail-poster poster-image" src="' +
           esc(safeLogo(item.cover)) +
           '" alt="" referrerpolicy="no-referrer">'
         : "") +
-      "<div><p " +
-      (item.plot ? "data-provider" : "") +
-      ">" +
-      esc(item.plot || "جاهز للمشاهدة من اشتراكك.") +
-      '</p><dl class="details-facts">' +
+      '<div><h3 class="detail-plot-title">نبذة</h3>' +
+      plotHTML +
+      (state.detailLoading && plot
+        ? '<p class="detail-loading muted"><span class="spinner"></span> جارٍ تحميل التعريف…</p>'
+        : "") +
+      (state.detailError
+        ? '<p class="detail-error" role="alert" data-provider>' +
+          esc(state.detailError) +
+          "</p>"
+        : "") +
+      '<dl class="details-facts">' +
       fields
         .map(
           ([label, value]) =>
@@ -1941,6 +2045,15 @@ function showDetails(item, kind, fetch = true) {
       (item.favorite ? "★ في المفضلة" : "☆ إضافة إلى المفضلة") +
       "</button></div></div>",
   );
+  // Back/close returns focus to the originating card, not the info button
+  // (a touch tap may not focus the info button first).
+  const cardButton = [...document.querySelectorAll("[data-open]")].find(
+    (e) => e.dataset.open === item.uid && e.dataset.kind === kind,
+  );
+  if (cardButton) {
+    previousFocus = cardButton;
+    previousFocusIdentity = focusIdentity(cardButton);
+  }
   $("#playDetail").onclick = () => {
     closeModal();
     if (item.folder) {
@@ -2665,14 +2778,36 @@ window.NativeEvents = function (raw) {
     const item = findItem(d.kind, d.uid);
     if (item) Object.assign(item, d);
     if (
+      d.folder &&
+      state.page === "episodes" &&
+      state.episodeSeries &&
+      state.episodeSeries.uid === d.uid
+    ) {
+      // Series overview on the episodes screen, enriched by get_series_info
+      // (Xtream) or the catalogue row (MAC). Re-render keeps focus/scroll.
+      state.episodeSeries = Object.assign({}, state.episodeSeries, d);
+      if (!state.modal) render();
+    }
+    if (
       state.modal === "details" &&
       state.detailItem &&
       state.detailItem.uid === d.uid &&
       state.detailItem.kind === d.kind
-    )
+    ) {
+      state.detailLoading = false;
       showDetails(d, d.kind, false);
+    }
   } else if (type === "detailsError") {
-    toast(d.message);
+    if (
+      state.modal === "details" &&
+      state.detailItem &&
+      (!d.uid || state.detailItem.uid === d.uid)
+    ) {
+      state.detailLoading = false;
+      state.detailError = d.message || "";
+      const item = findItem(state.detailItem.kind, state.detailItem.uid);
+      if (item) showDetails(item, state.detailItem.kind, false);
+    } else toast(d.message);
   } else if (type === "favorite") {
     (state.favoriteItems[d.kind] || []).forEach((i) => {
       if (i.uid === d.uid) i.favorite = d.favorite;

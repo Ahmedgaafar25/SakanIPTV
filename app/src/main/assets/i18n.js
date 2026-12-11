@@ -494,6 +494,14 @@
     get language() {
       return language;
     },
+    نبذة: "Synopsis",
+    "نبذة المسلسل": "Series synopsis",
+    التعريف: "Details",
+    "لا يوجد تعريف متاح من السيرفر.": "No synopsis available from the server.",
+    "جارٍ تحميل التعريف…": "Loading synopsis…",
+    "عرض أقل": "Show less",
+    التقييم: "Rating",
+    مسلسل: "Series",
   };
   document.addEventListener("DOMContentLoaded", () => {
     setLanguage(language);

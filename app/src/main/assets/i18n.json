@@ -325,5 +325,13 @@
   "تضخيم الصوت": "Audio boost",
   "طبيعي": "Normal",
   "قد يشوّه تضخيم الصوت الأصوات العالية": "Audio boost may distort loud audio",
-  "تضخيم الصوت غير متاح على هذا الجهاز": "Audio boost is not available on this device"
+  "تضخيم الصوت غير متاح على هذا الجهاز": "Audio boost is not available on this device",
+  "نبذة": "Synopsis",
+  "نبذة المسلسل": "Series synopsis",
+  "التعريف": "Details",
+  "لا يوجد تعريف متاح من السيرفر.": "No synopsis available from the server.",
+  "جارٍ تحميل التعريف…": "Loading synopsis…",
+  "عرض أقل": "Show less",
+  "التقييم": "Rating",
+  "مسلسل": "Series"
 }

@@ -271,6 +271,27 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.17.4 — Movie, series and episode synopsis
+
+- Every movie/series/episode card now has a visible ⓘ info button
+  (long-press still works): it opens details with the synopsis
+  («نبذة») as provided by the server, backdrop/poster, year, ★ rating,
+  genre, duration, director and cast, plus Play/Resume and Favorite.
+  Xtream info is lazy-fetched (`get_vod_info`/`get_series_info`) with a
+  loading state and cached per item; MAC/Stalker metadata comes from
+  the catalogue row (`description`, `actors`, `director`, `year`,
+  `genres_str`, `rating_imdb`/`rating_kinopoisk`, `time`,
+  `screenshot_uri`). When the server sends no synopsis the details say
+  so («لا يوجد تعريف متاح من السيرفر.») instead of inventing text.
+- The episodes screen shows the series overview under the season
+  dropdown (poster, year/rating/genre, synopsis clamped to 3 lines
+  with Show more/less, director/cast), and each episode card shows a
+  short 2-line synopsis under its title when the server provides one
+  (Xtream episode `info.plot`, MAC episode `description`); the ⓘ
+  button shows the full episode synopsis without playing. The
+  in-player episode list also appends a short synopsis per episode.
+  Closing details returns remote focus to the originating card.
+
 ## Version 1.17.3 — Honest category counts
 
 - Sidebar counts no longer show a false 0 beside a category that has
