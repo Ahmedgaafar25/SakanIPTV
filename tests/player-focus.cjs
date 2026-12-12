@@ -131,9 +131,16 @@ assert.ok(
 );
 console.log("player-focus ok");
 
-// 1.19.2 mobile swipe gestures wired in the native player.
-assert.ok(main.includes("playerView.setOnTouchListener(this::playerTouch)"), "gesture listener on video surface");
+// 1.19.3 mobile swipe gestures at dispatch level in the FULL player
+// (1.19.2 installed the listener only in the preview player, so swipes
+// never worked during real playback).
+assert.ok(main.includes("public boolean dispatchTouchEvent(MotionEvent event)"), "gestures handled in dispatchTouchEvent");
+assert.ok(!main.includes("setOnTouchListener(this::playerTouch)"), "dead preview touch listener removed");
 assert.ok(main.includes("PlayerGestures.seekTargetMs"), "horizontal swipe seeks proportionally");
-assert.ok(main.includes("PlayerGestures.volumePercent"), "vertical swipe adjusts volume");
+assert.ok(main.includes("PlayerGestures.volumePercent"), "right-side vertical swipe adjusts volume");
+assert.ok(main.includes("PlayerGestures.brightnessPercent"), "left-side vertical swipe adjusts brightness");
+assert.ok(main.includes("PlayerGestures.verticalAction"), "vertical zone split right/left");
 assert.ok(main.includes("Live TV cannot seek"), "live seek gesture shows message");
 assert.ok(main.includes("gestureOverlay"), "gesture overlay shown while swiping");
+assert.ok(main.includes("R.drawable.ic_download"), "download button uses a real icon drawable");
+assert.ok(!main.includes('playerButton("⬇"'), "no small text-arrow download button");
