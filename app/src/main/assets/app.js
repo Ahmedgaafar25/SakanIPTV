@@ -3200,11 +3200,27 @@ function attachLongPress(button, action) {
   let timer,
     held = false,
     origin = null,
-    keyHeld = false;
+    keyHeld = false,
+    activePointer = null,
+    gestureCancelled = false;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
   };
+  // Any scroll anywhere while a touch is down means the user is browsing
+  // the list, not long-pressing: kill the timer and suppress the sheet
+  // for the rest of this gesture (including a late contextmenu event).
+  const onScroll = () => {
+    if (!button.isConnected) {
+      document.removeEventListener("scroll", onScroll, true);
+      return;
+    }
+    if (activePointer !== null) {
+      gestureCancelled = true;
+      cancel();
+    }
+  };
+  document.addEventListener("scroll", onScroll, true);
   const start = () => {
     held = false;
     cancel();
@@ -3214,25 +3230,46 @@ function attachLongPress(button, action) {
     // still-held key's repeats/release so it cannot activate a row.
     timer = setTimeout(() => {
       timer = null;
+      if (gestureCancelled) return;
       held = true;
       action();
     }, 600);
   };
   button.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    if (activePointer !== null) {
+      // Second finger: this is a scroll/pinch gesture, never a long-press.
+      gestureCancelled = true;
+      cancel();
+      return;
+    }
+    activePointer = e.pointerId ?? "mouse";
+    gestureCancelled = false;
     origin = { x: e.clientX, y: e.clientY };
     start();
   });
   button.addEventListener("pointermove", (e) => {
+    if (activePointer === null || (e.pointerId ?? "mouse") !== activePointer)
+      return;
     if (
       origin &&
-      (Math.abs(e.clientX - origin.x) > 12 ||
-        Math.abs(e.clientY - origin.y) > 12)
-    )
+      Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 10
+    ) {
+      gestureCancelled = true;
       cancel();
+    }
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
-    button.addEventListener(name, cancel),
+    button.addEventListener(name, (e) => {
+      if (
+        activePointer !== null &&
+        (e.pointerId ?? "mouse") !== activePointer
+      )
+        return;
+      activePointer = null;
+      origin = null;
+      cancel();
+    }),
   );
   button.addEventListener("blur", () => {
     cancel();
@@ -3240,6 +3277,12 @@ function attachLongPress(button, action) {
   });
   button.addEventListener("contextmenu", (e) => {
     e.preventDefault();
+    // Android WebView fires contextmenu for a long touch on its own
+    // (~500 ms), even mid-scroll after the finger pauses. While a touch
+    // gesture is active the 600 ms stationary-hold timer above is the
+    // only path to the sheet; a contextmenu with no active touch is a
+    // mouse right-click / native TV menu key and opens immediately.
+    if (e.button !== 2 && (activePointer !== null || gestureCancelled)) return;
     cancel();
     if (!held) {
       held = true;
@@ -3258,6 +3301,7 @@ function attachLongPress(button, action) {
       e.preventDefault();
       if (!keyHeld) {
         keyHeld = true;
+        gestureCancelled = false;
         start();
       }
     }
