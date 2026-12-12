@@ -3196,31 +3196,31 @@ window.NativeEvents = function (raw) {
     restorePlaybackFocus();
   } else if (type === "toast") toast(d.message);
 };
+// One shared scroll timestamp for every long-press target. (1.19.2 added
+// a document scroll listener per button; with a large catalogue that
+// meant thousands of listeners firing on every scroll frame, which
+// froze list scrolling on the phone.)
+let lastListScrollAt = 0,
+  lastTouchEndedAt = 0;
+document.addEventListener(
+  "scroll",
+  () => {
+    lastListScrollAt = Date.now();
+  },
+  { capture: true, passive: true },
+);
 function attachLongPress(button, action) {
   let timer,
     held = false,
     origin = null,
     keyHeld = false,
     activePointer = null,
-    gestureCancelled = false;
+    gestureCancelled = false,
+    downAt = 0;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
   };
-  // Any scroll anywhere while a touch is down means the user is browsing
-  // the list, not long-pressing: kill the timer and suppress the sheet
-  // for the rest of this gesture (including a late contextmenu event).
-  const onScroll = () => {
-    if (!button.isConnected) {
-      document.removeEventListener("scroll", onScroll, true);
-      return;
-    }
-    if (activePointer !== null) {
-      gestureCancelled = true;
-      cancel();
-    }
-  };
-  document.addEventListener("scroll", onScroll, true);
   const start = () => {
     held = false;
     cancel();
@@ -3230,7 +3230,9 @@ function attachLongPress(button, action) {
     // still-held key's repeats/release so it cannot activate a row.
     timer = setTimeout(() => {
       timer = null;
-      if (gestureCancelled) return;
+      // A scroll that began after this touch went down means the user
+      // is browsing, however still the finger looks now.
+      if (gestureCancelled || (downAt && lastListScrollAt >= downAt)) return;
       held = true;
       action();
     }, 600);
@@ -3245,6 +3247,7 @@ function attachLongPress(button, action) {
     }
     activePointer = e.pointerId ?? "mouse";
     gestureCancelled = false;
+    downAt = Date.now();
     origin = { x: e.clientX, y: e.clientY };
     start();
   });
@@ -3259,15 +3262,22 @@ function attachLongPress(button, action) {
       cancel();
     }
   });
-  ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
+  // No pointerleave handler: leaving the element mid-scroll must not
+  // clear the gesture (1.19.2 did, which re-armed the contextmenu path
+  // below and popped the sheet while scrolling). Touch pointers have
+  // implicit capture, so pointerup/pointercancel always end the gesture;
+  // pointercancel is what the browser sends when a scroll takes over.
+  ["pointerup", "pointercancel"].forEach((name) =>
     button.addEventListener(name, (e) => {
       if (
         activePointer !== null &&
         (e.pointerId ?? "mouse") !== activePointer
       )
         return;
+      if (name === "pointercancel") gestureCancelled = true;
       activePointer = null;
       origin = null;
+      lastTouchEndedAt = Date.now();
       cancel();
     }),
   );
@@ -3278,11 +3288,21 @@ function attachLongPress(button, action) {
   button.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     // Android WebView fires contextmenu for a long touch on its own
-    // (~500 ms), even mid-scroll after the finger pauses. While a touch
-    // gesture is active the 600 ms stationary-hold timer above is the
-    // only path to the sheet; a contextmenu with no active touch is a
-    // mouse right-click / native TV menu key and opens immediately.
-    if (e.button !== 2 && (activePointer !== null || gestureCancelled)) return;
+    // (~500 ms), even mid-scroll after the finger pauses, and it can
+    // report button 2 — so button alone cannot tell it from a mouse
+    // right-click. Any touch involvement (active, cancelled, scrolled,
+    // or ended moments ago) suppresses it; the 600 ms stationary-hold
+    // timer is the only touch path to the sheet. A genuine mouse
+    // right-click has no touch around it and opens immediately.
+    if (
+      e.pointerType === "touch" ||
+      e.pointerType === "pen" ||
+      activePointer !== null ||
+      gestureCancelled ||
+      (downAt && lastListScrollAt >= downAt) ||
+      Date.now() - lastTouchEndedAt < 800
+    )
+      return;
     cancel();
     if (!held) {
       held = true;
@@ -3302,6 +3322,7 @@ function attachLongPress(button, action) {
       if (!keyHeld) {
         keyHeld = true;
         gestureCancelled = false;
+        downAt = Date.now();
         start();
       }
     }
