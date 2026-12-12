@@ -335,6 +335,176 @@ public class MainActivity extends Activity {
     emit("error", j);
   }
 
+
+  // ---- Mobile downloads (DownloadManager -> Downloads/SakanIPTV) ----
+
+  private JSONArray downloadRecords() {
+    try {
+      return new JSONArray(prefs().getString("downloads", "[]"));
+    } catch (Exception e) {
+      return new JSONArray();
+    }
+  }
+
+  private void saveDownloadRecords(JSONArray records) {
+    prefs().edit().putString("downloads", records.toString()).apply();
+  }
+
+  private void startDownload(String kind, String uid) {
+    if (!deviceMode().equals("mobile")) {
+      error(tr("Downloads are available in mobile mode.", "التحميل متاح في وضع الموبايل."), "");
+      return;
+    }
+    Provider.Item item = store.get(kind + ":" + uid);
+    if (item == null) {
+      JSONObject saved = WatchHistory.find(history(), kind, uid);
+      if (saved == null) saved = savedFavorite(kind, uid);
+      if (saved != null) {
+        item = Provider.restored(saved);
+        store.put(key(kind, item), item);
+      }
+    }
+    if (item == null || item.folder || kind.equals("live") || api == null) {
+      error(tr("Choose a movie or episode to download.", "اختر فيلمًا أو حلقة للتحميل."), "");
+      return;
+    }
+    final Provider.Item target = item;
+    final Provider client = api;
+    workers.submit(
+        () -> {
+          try {
+            List<String> urls = client.streams(target, kind, "auto");
+            String url = "";
+            for (String candidate : urls)
+              if (DownloadNames.downloadable(candidate)) {
+                url = candidate;
+                break;
+              }
+            if (url.isEmpty())
+              throw new Exception(
+                  tr(
+                      "This stream is a playlist (HLS) and cannot be downloaded as a file.",
+                      "هذا البث قائمة تشغيل (HLS) ولا يمكن تحميله كملف."));
+            String fileName =
+                DownloadNames.fileName(
+                    target.name, target.parent, target.season, target.episodeNumber, url,
+                    target.ext);
+            DownloadManager manager =
+                (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            DownloadManager.Request request =
+                new DownloadManager.Request(Uri.parse(url))
+                    .setTitle(fileName)
+                    .setDescription("Sakan IPTV")
+                    .setNotificationVisibility(
+                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setAllowedNetworkTypes(
+                        DownloadManager.Request.NETWORK_WIFI
+                            | DownloadManager.Request.NETWORK_MOBILE)
+                    .setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS, "SakanIPTV/" + fileName);
+            for (Map.Entry<String, String> header : client.playbackHeaders(url).entrySet())
+              request.addRequestHeader(header.getKey(), header.getValue());
+            long id = manager.enqueue(request);
+            JSONArray records = downloadRecords();
+            records.put(
+                new JSONObject()
+                    .put("id", id)
+                    .put("title", target.name)
+                    .put("parent", target.parent)
+                    .put("kind", kind)
+                    .put("uid", uid)
+                    .put("fileName", fileName)
+                    .put("createdAt", System.currentTimeMillis()));
+            saveDownloadRecords(records);
+            emit("downloadStarted", json("title", target.name));
+            emitDownloads();
+          } catch (Exception e) {
+            error(safe(e), "");
+          }
+        });
+  }
+
+  private void emitDownloads() {
+    try {
+      DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+      JSONArray records = downloadRecords();
+      JSONArray out = new JSONArray();
+      boolean active = false;
+      for (int i = records.length() - 1; i >= 0; i--) {
+        JSONObject record = records.getJSONObject(i);
+        long id = record.optLong("id");
+        String state = "unknown";
+        long downloaded = 0, total = 0;
+        try (android.database.Cursor cursor =
+            manager.query(new DownloadManager.Query().setFilterById(id))) {
+          if (cursor != null && cursor.moveToFirst()) {
+            state =
+                DownloadNames.state(
+                    cursor.getInt(
+                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)));
+            downloaded =
+                cursor.getLong(
+                    cursor.getColumnIndexOrThrow(
+                        DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            total =
+                cursor.getLong(
+                    cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+          }
+        } catch (Exception ignored) {
+        }
+        if (state.equals("running") || state.equals("pending") || state.equals("paused"))
+          active = true;
+        out.put(
+            new JSONObject()
+                .put("id", id)
+                .put("title", record.optString("title"))
+                .put("parent", record.optString("parent"))
+                .put("fileName", record.optString("fileName"))
+                .put("state", state)
+                .put("percent", DownloadNames.percent(downloaded, total))
+                .put("downloadedBytes", downloaded)
+                .put("totalBytes", total));
+      }
+      emit("downloads", new JSONObject().put("items", out));
+      if (active && !destroyed) main.postDelayed(this::emitDownloads, 1500);
+    } catch (Exception e) {
+      error(safe(e), "");
+    }
+  }
+
+  private void removeDownload(long id, boolean deleteFile) {
+    try {
+      DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+      // remove() cancels an active download; for a finished one it also
+      // deletes the downloaded file.
+      manager.remove(id);
+      {
+        JSONArray records = downloadRecords();
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < records.length(); i++)
+          if (records.getJSONObject(i).optLong("id") != id) kept.put(records.getJSONObject(i));
+        saveDownloadRecords(kept);
+      }
+    } catch (Exception ignored) {
+    }
+    emitDownloads();
+  }
+
+  private void playDownload(long id) {
+    try {
+      DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+      Uri uri = manager.getUriForDownloadedFile(id);
+      if (uri == null) throw new Exception(tr("File not found.", "الملف غير موجود."));
+      Intent intent =
+          new Intent(Intent.ACTION_VIEW)
+              .setDataAndType(uri, "video/*")
+              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      startActivity(intent);
+    } catch (Exception e) {
+      error(safe(e), "");
+    }
+  }
+
   private JSONObject find(String key) {
     for (int i = 0; i < accounts.length(); i++) {
       JSONObject p = accounts.optJSONObject(i);
@@ -365,7 +535,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.18.2")
+              .put("version", "1.19.0")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -1238,6 +1408,19 @@ public class MainActivity extends Activity {
           historyChanged();
           break;
         }
+      case "download":
+        startDownload(data.optString("kind"), data.optString("uid"));
+        break;
+      case "downloadsList":
+        emitDownloads();
+        break;
+      case "downloadCancel":
+      case "downloadDelete":
+        removeDownload(data.optLong("id"), action.equals("downloadDelete"));
+        break;
+      case "downloadPlay":
+        playDownload(data.optLong("id"));
+        break;
       case "exportBackup":
         promptBackup(true);
         break;
