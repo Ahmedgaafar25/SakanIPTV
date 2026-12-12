@@ -39,6 +39,22 @@ public class PlayerGesturesTest {
   }
 
   @Test
+  public void verticalZonesRightVolumeLeftBrightness() {
+    assertEquals(PlayerGestures.VERTICAL_VOLUME, PlayerGestures.verticalAction(900, 1000));
+    assertEquals(PlayerGestures.VERTICAL_VOLUME, PlayerGestures.verticalAction(500, 1000));
+    assertEquals(PlayerGestures.VERTICAL_BRIGHTNESS, PlayerGestures.verticalAction(100, 1000));
+    assertEquals(PlayerGestures.VERTICAL_BRIGHTNESS, PlayerGestures.verticalAction(499, 1000));
+  }
+
+  @Test
+  public void brightnessUpRaisesDownLowersNeverBlack() {
+    assertEquals(75, PlayerGestures.brightnessPercent(50, -250, 1000));
+    assertEquals(25, PlayerGestures.brightnessPercent(50, 250, 1000));
+    assertEquals(1, PlayerGestures.brightnessPercent(10, 500, 1000));
+    assertEquals(100, PlayerGestures.brightnessPercent(90, -500, 1000));
+  }
+
+  @Test
   public void labels() {
     assertEquals("+45s", PlayerGestures.deltaLabel(45_000));
     assertEquals("-1:20", PlayerGestures.deltaLabel(-80_000));
