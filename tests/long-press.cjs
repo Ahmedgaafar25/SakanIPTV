@@ -122,6 +122,34 @@ button.click();
 assert.equal(count("play"), 1, "tap plays exactly once");
 assert.equal(count("itemOptions"), 1, "tap opens no sheet");
 
+// 6) WebView contextmenu reporting button 2 mid-scroll must not open
+//    (1.19.2 loophole: button 2 bypassed the suppression).
+pointer("pointerdown");
+pointer("pointermove", 10, 45);
+button.dispatchEvent(
+  new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }),
+);
+hold();
+pointer("pointerup");
+assert.equal(count("itemOptions"), 1, "button-2 contextmenu mid-scroll opens no sheet");
+
+// 7) pointerleave during scroll must not re-arm the sheet.
+pointer("pointerdown");
+pointer("pointermove", 10, 45);
+pointer("pointerleave", 10, 45);
+contextmenu();
+hold();
+pointer("pointerup");
+assert.equal(count("itemOptions"), 1, "pointerleave + contextmenu opens no sheet");
+
+// 8) Scroll-stop with finger still down briefly: scroll event after
+//    pointerdown, then a stationary pause, still no sheet.
+pointer("pointerdown");
+d.dispatchEvent(new w.Event("scroll", { bubbles: true }));
+hold();
+pointer("pointerup");
+assert.equal(count("itemOptions"), 1, "scroll-stop pause opens no sheet");
+
 assert.deepEqual(errors, []);
 dom.window.close();
 console.log(
