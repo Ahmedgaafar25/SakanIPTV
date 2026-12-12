@@ -329,6 +329,8 @@
       "Check the server URL and login details.",
     "تعديل البيانات": "Edit details",
     "حساب آخر": "Another account",
+    "اختيار سيرفر آخر": "Choose another server",
+    "إضافة حساب جديد": "Add a new account",
     "رفض السيرفر تسجيل الدخول. راجع الهوست واسم المستخدم وكلمة المرور.":
       "The server rejected sign-in. Check the host, username and password.",
     "تعذر الوصول إلى خدمة Xtream على هذا الرابط. راجع الهوست والمنفذ.":
