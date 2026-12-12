@@ -124,8 +124,32 @@ public class VodMetadataTest {
     assertEquals("2022", item.year);
     assertEquals("Action", item.genre);
     assertEquals("7.4", item.rating);
+    // Kinopoisk must never be relabelled as IMDb.
+    assertEquals("", item.imdbRating);
     assertEquals("95 min", item.duration);
     assertEquals("https://img.test/shot.jpg", item.backdrop);
+  }
+
+  @Test
+  public void imdbRatingSplitFromGenericRating() throws Exception {
+    Provider.Item mac =
+        Provider.macItem(
+            new JSONObject(
+                "{\"id\":4,\"name\":\"Film\",\"rating_imdb\":\"8.50\","
+                    + "\"rating_kinopoisk\":\"7.4\"}"),
+            "*",
+            false);
+    assertEquals("8.5", mac.imdbRating);
+    assertEquals("7.4", mac.rating);
+    Provider.Item zero =
+        Provider.macItem(
+            new JSONObject("{\"id\":5,\"name\":\"Film\",\"rating_imdb\":\"0\"}"),
+            "*",
+            false);
+    assertEquals("", zero.imdbRating);
+    assertEquals("", Provider.cleanRating("not-a-number"));
+    assertEquals("", Provider.cleanRating("11"));
+    assertEquals("9.0", Provider.cleanRating("9"));
   }
 
   @Test
