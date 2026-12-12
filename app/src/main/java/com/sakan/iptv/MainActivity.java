@@ -392,7 +392,7 @@ public class MainActivity extends Activity {
             DownloadManager manager =
                 (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             DownloadManager.Request request =
-                new DownloadManager.Request(Uri.parse(url))
+                new DownloadManager.Request(android.net.Uri.parse(url))
                     .setTitle(fileName)
                     .setDescription("Sakan IPTV")
                     .setNotificationVisibility(
@@ -493,7 +493,7 @@ public class MainActivity extends Activity {
   private void playDownload(long id) {
     try {
       DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-      Uri uri = manager.getUriForDownloadedFile(id);
+      android.net.Uri uri = manager.getUriForDownloadedFile(id);
       if (uri == null) throw new Exception(tr("File not found.", "الملف غير موجود."));
       Intent intent =
           new Intent(Intent.ACTION_VIEW)
