@@ -29,6 +29,7 @@ const icons = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".8" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+  download: '<path d="M12 3v12m0 0 5-5m-5 5-5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
 };
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -133,6 +134,7 @@ const state = {
   formMode: "XTREAM",
   connecting: false,
   hasAutoconnected: false,
+  downloads: [],
 };
 function applyAppearance() {
   document.documentElement.dataset.theme =
@@ -850,6 +852,39 @@ function displayName(item, kind) {
     return item.name.replace(/^S\d+\s*·\s*/, "");
   return item.name;
 }
+function validRating(value) {
+  const n = Number(String(value == null ? "" : value).replace(",", "."));
+  return Number.isFinite(n) && n > 0 && n <= 10 ? n.toFixed(1) : "";
+}
+// IMDb label only when the server sent a real IMDb rating field; a generic
+// (e.g. Kinopoisk) rating is shown as a plain star, never relabelled.
+function ratingText(item) {
+  const imdb = validRating(item && item.imdbRating);
+  if (imdb) return "IMDb \u2605 " + imdb;
+  const generic = validRating(item && item.rating);
+  return generic ? "\u2605 " + generic : "";
+}
+function ratingBadge(item, kind) {
+  if (kind !== "vod" && kind !== "series") return "";
+  const text = ratingText(item);
+  return text
+    ? '<span class="rating-badge" dir="ltr">' + esc(text) + "</span>"
+    : "";
+}
+function confirmDownload(item, kind) {
+  showModal(
+    "download-confirm",
+    "<h2>تحميل على الموبايل</h2><p data-provider>" +
+      esc((item.parent ? item.parent + " · " : "") + displayName(item, kind)) +
+      '</p><p class="settings-note">سيتم التحميل في مجلد Downloads/SakanIPTV. الملفات كبيرة عادة، ويفضل استخدام الواي فاي.</p><div class="form-actions"><button class="primary" id="confirmDownload">تحميل</button><button class="secondary" id="cancelDownload">إلغاء</button></div>',
+  );
+  $("#confirmDownload").onclick = () => {
+    closeModal();
+    call("download", { kind, uid: item.uid });
+    toast("بدأ التحميل…");
+  };
+  $("#cancelDownload").onclick = closeModal;
+}
 function card(item, kind) {
   const artwork = safeLogo(item.cover),
     attrs =
@@ -908,6 +943,18 @@ function card(item, kind) {
             "</span>"
           : "")) +
     "</button>" +
+    ratingBadge(item, kind) +
+    (state.deviceMode === "mobile" &&
+    (kind === "vod" || kind === "series") &&
+    !item.folder
+      ? '<button type="button" class="card-download" data-download="' +
+        esc(item.uid) +
+        '" data-kind="' +
+        kind +
+        '" aria-label="تحميل">' +
+        icon("download") +
+        "</button>"
+      : "") +
     (kind === "vod" || kind === "series"
       ? '<span class="card-tools"><button type="button" class="card-info" data-details="' +
         esc(item.uid) +
@@ -1219,7 +1266,7 @@ function seriesOverviewHTML() {
   if (!item) return "";
   const meta = [
     item.year,
-    item.rating ? "★ " + item.rating : "",
+    ratingText(item),
     item.genre,
     item.duration,
   ]
@@ -1840,6 +1887,14 @@ function wireContent() {
     .forEach(
       (b) => (b.onclick = () => call("guide", { uid: b.dataset.guide })),
     );
+  document.querySelectorAll("[data-download]").forEach(
+    (b) =>
+      (b.onclick = (e) => {
+        e.stopPropagation();
+        const item = findItem(b.dataset.kind, b.dataset.download);
+        if (item) confirmDownload(item, b.dataset.kind);
+      }),
+  );
   document.querySelectorAll("[data-details]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -2060,7 +2115,9 @@ function showDetails(item, kind, fetch = true) {
   const saved = watchEntry(item, kind);
   const fields = [
     ["السنة", item.year],
-    ["التقييم", item.rating ? "★ " + item.rating : ""],
+    validRating(item.imdbRating)
+      ? ["تقييم IMDb", "★ " + validRating(item.imdbRating)]
+      : ["التقييم", ratingText(item)],
     ["النوع", item.genre],
     ["المدة", item.duration],
     ["المخرج", item.director],
@@ -2127,6 +2184,11 @@ function showDetails(item, kind, fetch = true) {
       (!item.folder && saved && saved.resumable
         ? '<button class="secondary" id="startOver">من البداية</button>'
         : "") +
+      (state.deviceMode === "mobile" && !item.folder && kind !== "live"
+        ? '<button class="secondary" id="downloadDetail">' +
+          icon("download") +
+          " تحميل</button>"
+        : "") +
       '</div><button class="quiet" id="favoriteDetail">' +
       (item.favorite ? "★ في المفضلة" : "☆ إضافة إلى المفضلة") +
       "</button></div></div>",
@@ -2156,6 +2218,8 @@ function showDetails(item, kind, fetch = true) {
       call("play", { kind, uid: item.uid, restart: true });
     });
   $("#favoriteDetail").onclick = () => toggleFavorite(kind, item.uid);
+  $("#downloadDetail") &&
+    ($("#downloadDetail").onclick = () => confirmDownload(item, kind));
   if (fetch) call("details", { kind, uid: item.uid });
 }
 function seasonPickerSignature() {
@@ -2512,12 +2576,71 @@ function showForm(mode, p = {}) {
     call("save", values);
   };
 }
+function downloadStateLabel(d) {
+  const ar = state.language === "ar";
+  if (d.state === "done") return ar ? "اكتمل" : "Done";
+  if (d.state === "failed") return ar ? "فشل" : "Failed";
+  if (d.state === "paused") return ar ? "متوقف مؤقتًا" : "Paused";
+  if (d.state === "pending") return ar ? "في الانتظار" : "Pending";
+  const pct = Number(d.percent);
+  return (ar ? "جارٍ التحميل" : "Downloading") + (pct >= 0 ? " " + pct + "%" : "…");
+}
+function renderDownloads() {
+  const box = $("#downloadsList");
+  if (!box) return;
+  const items = state.downloads || [];
+  box.innerHTML = items.length
+    ? items
+        .map(
+          (d) =>
+            '<div class="download-row"><div class="download-meta"><strong data-provider>' +
+            esc((d.parent ? d.parent + " · " : "") + (d.title || d.fileName || "")) +
+            '</strong><small data-provider>' +
+            esc(downloadStateLabel(d)) +
+            '</small></div><div class="download-actions">' +
+            (d.state === "done"
+              ? '<button type="button" class="secondary" data-dl-play="' +
+                d.id +
+                '">تشغيل</button>'
+              : "") +
+            (d.state === "running" || d.state === "pending" || d.state === "paused"
+              ? '<button type="button" class="secondary" data-dl-cancel="' +
+                d.id +
+                '">إلغاء</button>'
+              : '<button type="button" class="secondary" data-dl-delete="' +
+                d.id +
+                '">حذف</button>') +
+            "</div></div>",
+        )
+        .join("")
+    : '<p class="settings-note">لا توجد تحميلات بعد. افتح فيلمًا أو حلقة واضغط تحميل.</p>';
+  box.querySelectorAll("[data-dl-play]").forEach(
+    (b) => (b.onclick = () => call("downloadPlay", { id: Number(b.dataset.dlPlay) })),
+  );
+  box.querySelectorAll("[data-dl-cancel]").forEach(
+    (b) =>
+      (b.onclick = () => call("downloadCancel", { id: Number(b.dataset.dlCancel) })),
+  );
+  box.querySelectorAll("[data-dl-delete]").forEach(
+    (b) =>
+      (b.onclick = () => call("downloadDelete", { id: Number(b.dataset.dlDelete) })),
+  );
+  I18n.apply(box);
+}
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button><button class="secondary" id="expiryDiagButton">تشخيص تاريخ الانتهاء</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p>' + '<div class="update-settings"><h3>المزامنة مع جهاز آخر</h3><p class="settings-note">زامن سيرفر واحد بين الموبايل والشاشة على نفس الواي فاي برمز QR، من غير سحابة. على الشاشة اعرض الرمز، وعلى الموبايل امسحه، وبعدين اختر اتجاه المزامنة والسيرفر. باقي السيرفرات مش هتتلمس.</p><div class="form-actions">' + (state.deviceMode === "tv" ? '<button type="button" class="secondary" id="syncShowQr">عرض QR للمزامنة</button>' : '<button type="button" class="secondary" id="syncScanQr">مسح QR</button>') + '</div></div><div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.18.6 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button><button class="secondary" id="expiryDiagButton">تشخيص تاريخ الانتهاء</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p>' + '<div class="update-settings"><h3>المزامنة مع جهاز آخر</h3><p class="settings-note">زامن سيرفر واحد بين الموبايل والشاشة على نفس الواي فاي برمز QR، من غير سحابة. على الشاشة اعرض الرمز، وعلى الموبايل امسحه، وبعدين اختر اتجاه المزامنة والسيرفر. باقي السيرفرات مش هتتلمس.</p><div class="form-actions">' + (state.deviceMode === "tv" ? '<button type="button" class="secondary" id="syncShowQr">عرض QR للمزامنة</button>' : '<button type="button" class="secondary" id="syncScanQr">مسح QR</button>') + '</div></div>' +
+    (state.deviceMode === "mobile"
+      ? '<div class="update-settings"><h3>التحميلات</h3><p class="settings-note">الأفلام والحلقات المحملة على الموبايل في مجلد Downloads/SakanIPTV.</p><div id="downloadsList"></div><div class="form-actions"><button type="button" class="secondary" id="refreshDownloads">تحديث القائمة</button></div></div>'
+      : "") +
+    '<div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.19.0 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
+  renderDownloads();
+  $("#refreshDownloads") &&
+    ($("#refreshDownloads").onclick = () => call("downloadsList"));
+  if (state.deviceMode === "mobile") call("downloadsList");
   $("#openLastChannel").checked = state.openLastChannel;
   $("#smartReconnect").checked = state.smartReconnect;
   $("#pip").checked = state.pip;
@@ -2962,6 +3085,11 @@ window.NativeEvents = function (raw) {
       state.detailLoading = false;
       showDetails(d, d.kind, false);
     }
+  } else if (type === "downloads") {
+    state.downloads = d.items || [];
+    renderDownloads();
+  } else if (type === "downloadStarted") {
+    toast("بدأ التحميل…");
   } else if (type === "detailsError") {
     if (
       state.modal === "details" &&
