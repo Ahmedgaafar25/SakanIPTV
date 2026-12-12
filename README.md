@@ -271,6 +271,26 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.19.2 — Long-press only on deliberate hold
+
+- Mobile player swipe gestures: horizontal swipe seeks (right
+  forward, left back, proportional to distance, overlay shows
+  +/-seconds and target time, committed on release); vertical swipe
+  adjusts volume with a % overlay. Live TV keeps volume and shows a
+  cannot-seek message. Taps still toggle controls.
+- Mobile player header gains a visible ⬇ download button for the
+  playing movie/episode (confirm dialog, same DownloadManager flow
+  to Downloads/SakanIPTV, ⏳ while downloading, ✓ when done; live
+  channels show a clear cannot-download message).
+- Scrolling channel/category/movie lists no longer pops the options
+  sheet: a touch long-press now needs a ~600 ms stationary hold, and
+  movement over 10 px, any list scroll, a second finger or
+  pointer-cancel kills it for that gesture. Android WebView's own
+  long-touch `contextmenu` event is ignored while a touch is active,
+  so pausing mid-scroll cannot open the sheet. Normal taps still open
+  the item, deliberate holds still open options while held, and TV
+  remote OK-hold is unchanged.
+
 ## Version 1.19.1 — Choose another server on sign-in failure
 
 - When sign-in fails (timeout, unreachable, auth) and two or more
