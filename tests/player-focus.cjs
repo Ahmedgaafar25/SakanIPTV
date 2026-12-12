@@ -130,3 +130,10 @@ assert.ok(
   "seek focus does not paint a filled rectangle",
 );
 console.log("player-focus ok");
+
+// 1.19.2 mobile swipe gestures wired in the native player.
+assert.ok(main.includes("playerView.setOnTouchListener(this::playerTouch)"), "gesture listener on video surface");
+assert.ok(main.includes("PlayerGestures.seekTargetMs"), "horizontal swipe seeks proportionally");
+assert.ok(main.includes("PlayerGestures.volumePercent"), "vertical swipe adjusts volume");
+assert.ok(main.includes("Live TV cannot seek"), "live seek gesture shows message");
+assert.ok(main.includes("gestureOverlay"), "gesture overlay shown while swiping");
