@@ -271,6 +271,24 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.19.0 — IMDb ratings and mobile downloads
+
+- Movie/series/episode cards show an "IMDb ★ x.x" badge when the
+  server actually sends an IMDb rating field (Stalker
+  `rating_imdb`, or Xtream `rating_imdb`/`imdb_rating` in catalogue
+  or get_vod_info/get_series_info). A generic rating (Kinopoisk or
+  plain Xtream `rating`) is shown as a plain "★ x.x" and is never
+  relabelled as IMDb. The details screen and series overview show
+  the same distinction ("IMDb rating" vs "Rating").
+- Mobile mode only: download button on movie/episode cards and in
+  the details screen. Downloads run through Android DownloadManager
+  into Downloads/SakanIPTV with a readable filename
+  ("Series S01E02 - Episode.ext"), progress in the notification
+  and in Settings -> Downloads, with play/cancel/delete. Xtream,
+  MAC create_link and M3U direct URLs are supported; HLS playlist
+  streams are refused with an explanation. No storage permission
+  is needed (scoped storage).
+
 ## Version 1.18.9 — Recents landing, border and seek thumb fixes
 
 - DPAD down/up into Recently watched now lands on the first card
