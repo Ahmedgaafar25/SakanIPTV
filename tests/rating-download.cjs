@@ -102,6 +102,24 @@ const movie = (id, extra) =>
   assert.strictEqual(tv.d.querySelectorAll("[data-download]").length, 0);
   assert.deepStrictEqual(tv.errors, []);
 
+
+  // 1.19.2: visible download button in the (native) player header,
+  // mobile only, wired to the same startDownload flow with state.
+  const main = fs.readFileSync(
+    "app/src/main/java/com/sakan/iptv/MainActivity.java",
+    "utf8",
+  );
+  assert.ok(main.includes("playerDownloadButton"), "player download button exists");
+  assert.ok(
+    /deviceMode\(\)\.equals\("mobile"\)[\s\S]{0,200}playerDownloadButton/.test(main),
+    "player download button is mobile-only",
+  );
+  assert.ok(main.includes("startDownload(kind, uid)"), "player uses same download flow");
+  assert.ok(main.includes("playerDownloadState()"), "player shows download state");
+  assert.ok(
+    main.includes("Live channels cannot be downloaded"),
+    "live channels get a clear message",
+  );
   console.log("rating-download ok");
   process.exit(0);
 })().catch((e) => {
