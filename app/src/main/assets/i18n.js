@@ -513,6 +513,18 @@
     "جارٍ تحميل التعريف…": "Loading synopsis…",
     "عرض أقل": "Show less",
     التقييم: "Rating",
+    "تقييم IMDb": "IMDb rating",
+    تحميل: "Download",
+    "تحميل على الموبايل": "Download to phone",
+    التحميلات: "Downloads",
+    "بدأ التحميل…": "Download started…",
+    "تحديث القائمة": "Refresh list",
+    "لا توجد تحميلات بعد. افتح فيلمًا أو حلقة واضغط تحميل.":
+      "No downloads yet. Open a movie or episode and tap Download.",
+    "الأفلام والحلقات المحملة على الموبايل في مجلد Downloads/SakanIPTV.":
+      "Movies and episodes downloaded to this phone in Downloads/SakanIPTV.",
+    "سيتم التحميل في مجلد Downloads/SakanIPTV. الملفات كبيرة عادة، ويفضل استخدام الواي فاي.":
+      "It will download to Downloads/SakanIPTV. Files are usually large; Wi-Fi is recommended.",
     مسلسل: "Series",
   };
   document.addEventListener("DOMContentLoaded", () => {
