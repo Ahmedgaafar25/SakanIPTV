@@ -3581,10 +3581,14 @@ public class MainActivity extends Activity {
         || pipActive()
         || player == null
         || playerOverlay != null
-        || !deviceMode().equals("mobile"))
+        || !deviceMode().equals("mobile")) {
+      if (inPlayer && event.getActionMasked() == MotionEvent.ACTION_DOWN && controlsVisible())
+        showPlayerControls();
       return super.dispatchTouchEvent(event);
+    }
     switch (event.getActionMasked()) {
       case MotionEvent.ACTION_DOWN:
+        if (controlsVisible()) showPlayerControls();
         gestureDownX = event.getX();
         gestureDownY = event.getY();
         gestureMode = PlayerGestures.AXIS_NONE;
@@ -7140,13 +7144,6 @@ public class MainActivity extends Activity {
       }
     }
     return super.dispatchKeyEvent(event);
-  }
-
-  @Override
-  public boolean dispatchTouchEvent(MotionEvent event) {
-    if (inPlayer && event.getActionMasked() == MotionEvent.ACTION_DOWN && controlsVisible())
-      showPlayerControls();
-    return super.dispatchTouchEvent(event);
   }
 
   @Override
