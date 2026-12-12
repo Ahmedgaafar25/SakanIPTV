@@ -3668,7 +3668,7 @@ public class MainActivity extends Activity {
       for (int i = records.length() - 1; i >= 0; i--) {
         JSONObject record = records.getJSONObject(i);
         if (!record.optString("kind").equals(playingKind)
-            || !record.optString("uid").equals(playing.uid)) continue;
+            || !record.optString("uid").equals(("item:" + playing.id))) continue;
         try (android.database.Cursor cursor =
             manager.query(new DownloadManager.Query().setFilterById(record.optLong("id")))) {
           if (cursor != null && cursor.moveToFirst()) {
@@ -3731,7 +3731,7 @@ public class MainActivity extends Activity {
           .show();
       return;
     }
-    String kind = playingKind, uid = playing.uid;
+    String kind = playingKind, uid = ("item:" + playing.id);
     new AlertDialog.Builder(this)
         .setTitle(tr("Download to phone", "تحميل على الموبايل"))
         .setMessage(
