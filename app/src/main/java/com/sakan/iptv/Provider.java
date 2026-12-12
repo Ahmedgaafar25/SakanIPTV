@@ -10,7 +10,7 @@ import org.json.*;
 
 public final class Provider {
   public static class Item {
-    public String id, name, category, cmd, ext, cover = "", rating = "", plot = "", direct = "";
+    public String id, name, category, cmd, ext, cover = "", rating = "", imdbRating = "", plot = "", direct = "";
     public String parentId = "";
     public String parentCover = "";
     public String url = "";
@@ -36,6 +36,7 @@ public final class Provider {
           .put("categories", new JSONArray(categories))
           .put("cover", cover)
           .put("rating", rating)
+          .put("imdbRating", imdbRating)
           .put("plot", plot)
           .put("folder", folder)
           .put("kind", kind)
@@ -91,6 +92,36 @@ public final class Provider {
   private static String value(JSONObject object, String key, String fallback) {
     String result = object.optString(key, "").trim();
     return result.isEmpty() || result.equalsIgnoreCase("null") ? fallback : result;
+  }
+
+  /** Normalises a rating to one decimal in (0,10]; "" when absent/invalid/zero. */
+  static String cleanRating(String raw) {
+    if (raw == null) return "";
+    try {
+      double v = Double.parseDouble(raw.trim().replace(",", "."));
+      if (!(v > 0) || v > 10) return "";
+      return String.format(Locale.ROOT, "%.1f", v);
+    } catch (Exception e) {
+      return "";
+    }
+  }
+
+  /**
+   * Splits IMDb from generic ratings: only rating_imdb/imdb_rating/imdb may be
+   * labelled IMDb; Kinopoisk/plain rating stay generic (never relabelled).
+   */
+  static void applyRatings(Item item, JSONObject j) {
+    String imdb =
+        cleanRating(
+            value(j, "rating_imdb", value(j, "imdb_rating", value(j, "imdb", ""))));
+    if (!imdb.isEmpty()) item.imdbRating = imdb;
+    String generic =
+        cleanRating(
+            value(
+                j,
+                "rating_kinopoisk",
+                value(j, "rating", value(j, "rating_5based", ""))));
+    if (!generic.isEmpty()) item.rating = generic;
   }
 
   public final JSONObject profile;
@@ -986,8 +1017,7 @@ public final class Provider {
     item.plot = value(j, "description", value(j, "plot", value(j, "about", "")));
     item.year = value(j, "year", "");
     item.genre = value(j, "genres_str", value(j, "genre", ""));
-    item.rating =
-        value(j, "rating_imdb", value(j, "rating_kinopoisk", value(j, "rating", "")));
+    applyRatings(item, j);
     item.cast = value(j, "actors", value(j, "cast", ""));
     item.director = value(j, "director", "");
     item.duration = macDuration(j);
@@ -1080,7 +1110,7 @@ public final class Provider {
                 j,
                 kind.equals("series") ? "cover" : "stream_icon",
                 value(j, "movie_image", value(j, "cover_big", value(j, "cover", ""))));
-        item.rating = j.optString("rating", j.optString("rating_5based", ""));
+        applyRatings(item, j);
         item.plot = j.optString("plot", "");
         item.direct = j.optString("direct_source", "");
         item.archive = j.optInt("tv_archive", 0) == 1;
@@ -1668,8 +1698,7 @@ public final class Provider {
     episode.plot = value(j, "description", value(j, "plot", value(j, "about", "")));
     episode.year = value(j, "year", "");
     episode.genre = value(j, "genres_str", value(j, "genre", ""));
-    episode.rating =
-        value(j, "rating_imdb", value(j, "rating_kinopoisk", value(j, "rating", "")));
+    applyRatings(episode, j);
     episode.cast = value(j, "actors", value(j, "cast", ""));
     episode.director = value(j, "director", "");
     episode.duration = macDuration(j);
@@ -1791,7 +1820,8 @@ public final class Provider {
     i.cmd = j.optString("cmd", "");
     i.direct = j.optString("direct", "");
     i.censored = j.optBoolean("censored", false);
-    i.rating = j.optString("rating");
+    i.rating = cleanRating(j.optString("rating"));
+    i.imdbRating = cleanRating(j.optString("imdbRating"));
     i.plot = j.optString("plot");
     i.year = j.optString("year");
     i.genre = j.optString("genre");
@@ -1843,7 +1873,7 @@ public final class Provider {
     item.genre = value(info, "genre", item.genre);
     item.cast = value(info, "cast", value(info, "actors", item.cast));
     item.director = value(info, "director", item.director);
-    item.rating = value(info, "rating", value(info, "rating_5based", item.rating));
+    applyRatings(item, info);
     item.duration =
         value(info, "duration", value(info, "episode_run_time", item.duration));
   }
@@ -1860,6 +1890,7 @@ public final class Provider {
     if (!cached.cast.isEmpty()) item.cast = cached.cast;
     if (!cached.director.isEmpty()) item.director = cached.director;
     if (!cached.rating.isEmpty()) item.rating = cached.rating;
+    if (!cached.imdbRating.isEmpty()) item.imdbRating = cached.imdbRating;
     if (!cached.duration.isEmpty()) item.duration = cached.duration;
     if (cached.durationSeconds > 0) item.durationSeconds = cached.durationSeconds;
     if (!cached.direct.isEmpty()) item.direct = cached.direct;
