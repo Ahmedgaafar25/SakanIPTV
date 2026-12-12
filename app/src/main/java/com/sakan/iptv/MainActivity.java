@@ -83,6 +83,8 @@ public class MainActivity extends Activity {
   private int gestureMode;
   private long gestureStartPosition, gestureTarget;
   private int gestureStartVolume;
+  private int gestureStartBrightness;
+  private boolean gestureExcluded, gestureConsuming;
   private volatile List<Provider.Item> cachedEpisodes;
   private volatile String cachedEpisodesParentId = "";
   private boolean loadingLiveChannels = false;
@@ -2942,21 +2944,7 @@ public class MainActivity extends Activity {
     playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
     playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
     playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
-    gestureOverlay = new TextView(this);
-    gestureOverlay.setTextColor(Color.WHITE);
-    gestureOverlay.setTextSize(22);
-    gestureOverlay.setGravity(Gravity.CENTER);
-    gestureOverlay.setPadding(dp(20), dp(12), dp(20), dp(12));
-    android.graphics.drawable.GradientDrawable gestureBg =
-        new android.graphics.drawable.GradientDrawable();
-    gestureBg.setColor(0xd908101d);
-    gestureBg.setCornerRadius(dp(14));
-    gestureBg.setStroke(dp(2), FOCUS_BLUE);
-    gestureOverlay.setBackground(gestureBg);
-    gestureOverlay.setVisibility(View.GONE);
-    playerStage.addView(
-        gestureOverlay, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-    if (deviceMode().equals("mobile")) playerView.setOnTouchListener(this::playerTouch);
+    gestureOverlay = null;
     streamLoading = new ProgressBar(this);
     playerStage.addView(
         streamLoading, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
@@ -3452,6 +3440,20 @@ public class MainActivity extends Activity {
     playerView.setControllerHideOnTouch(true);
     playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
     playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+    gestureOverlay = new TextView(this);
+    gestureOverlay.setTextColor(Color.WHITE);
+    gestureOverlay.setTextSize(22);
+    gestureOverlay.setGravity(Gravity.CENTER);
+    gestureOverlay.setPadding(dp(20), dp(12), dp(20), dp(12));
+    android.graphics.drawable.GradientDrawable gestureBg =
+        new android.graphics.drawable.GradientDrawable();
+    gestureBg.setColor(0xd908101d);
+    gestureBg.setCornerRadius(dp(14));
+    gestureBg.setStroke(dp(2), FOCUS_BLUE);
+    gestureOverlay.setBackground(gestureBg);
+    gestureOverlay.setVisibility(View.GONE);
+    playerStage.addView(
+        gestureOverlay, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     streamLoading = new ProgressBar(this);
     streamLoading.setContentDescription(tr("Preparing stream", "تجهيز البث"));
     playerStage.addView(
@@ -3481,8 +3483,10 @@ public class MainActivity extends Activity {
     playerHeader.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
     playerDownloadButton = null;
     if (deviceMode().equals("mobile")) {
-      playerDownloadButton = playerButton("⬇", this::playerDownload);
+      playerDownloadButton = playerButton("", this::playerDownload);
       playerDownloadButton.setTextSize(20);
+      playerDownloadButton.setPadding(0, 0, 0, 0);
+      playerDownloadButton.setCompoundDrawablePadding(0);
       playerHeader.addView(playerDownloadButton, new LinearLayout.LayoutParams(dp(48), dp(44)));
       updatePlayerDownloadButton();
     }
@@ -3560,74 +3564,152 @@ public class MainActivity extends Activity {
 
 
   /**
-   * Mobile swipe gestures on the video surface: horizontal = seek
-   * (right forward, left back, commit on release), vertical = volume
-   * (up louder, down quieter). Taps fall through to PlayerView so
-   * tap-to-show-controls keeps working; once a swipe is recognised the
-   * gesture is consumed so controls do not toggle. Seekbar/buttons are
-   * child views and keep their own touches.
+   * Mobile swipe gestures in the full player, handled at dispatch level:
+   * the ExoPlayer controller overlay covers the video and swallows
+   * touches, so a listener on PlayerView (1.19.2, and only installed in
+   * the preview player) never saw them. Horizontal swipe seeks (right
+   * forward, left back, commit on release); vertical swipe on the right
+   * half adjusts volume, on the left half screen brightness. Taps and
+   * touches starting on the header, episode bar or seek bar pass through
+   * untouched; once a swipe is recognised the children get ACTION_CANCEL
+   * so no button fires and controls do not toggle.
    */
-  private boolean playerTouch(View view, MotionEvent event) {
-    if (previewMode || pipActive() || player == null) return false;
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    if (!inPlayer
+        || previewMode
+        || pipActive()
+        || player == null
+        || playerOverlay != null
+        || !deviceMode().equals("mobile"))
+      return super.dispatchTouchEvent(event);
     switch (event.getActionMasked()) {
       case MotionEvent.ACTION_DOWN:
         gestureDownX = event.getX();
         gestureDownY = event.getY();
         gestureMode = PlayerGestures.AXIS_NONE;
+        gestureConsuming = false;
+        gestureExcluded = gestureExcludedZone(event.getX(), event.getY());
         gestureStartPosition = Math.max(0, player.getCurrentPosition());
         gestureTarget = gestureStartPosition;
         gestureStartVolume = currentVolumePercent();
-        return false;
+        gestureStartBrightness = currentBrightnessPercent();
+        return super.dispatchTouchEvent(event);
       case MotionEvent.ACTION_POINTER_DOWN:
-        gestureMode = -1; // multi-touch cancels without committing
-        hideGestureOverlay();
-        return true;
+        if (gestureConsuming) {
+          gestureMode = -1; // multi-touch cancels without committing seek
+          hideGestureOverlay();
+          return true;
+        }
+        gestureExcluded = true;
+        return super.dispatchTouchEvent(event);
       case MotionEvent.ACTION_MOVE: {
+        if (gestureExcluded) return super.dispatchTouchEvent(event);
         if (gestureMode == -1) return true;
         float dx = event.getX() - gestureDownX, dy = event.getY() - gestureDownY;
-        if (gestureMode == PlayerGestures.AXIS_NONE)
+        if (gestureMode == PlayerGestures.AXIS_NONE) {
           gestureMode = PlayerGestures.axis(dx, dy, dp(24));
-        if (gestureMode == PlayerGestures.AXIS_NONE) return false;
+          if (gestureMode == PlayerGestures.AXIS_NONE)
+            return super.dispatchTouchEvent(event);
+          // Swipe recognised: cancel the press the children already got.
+          MotionEvent cancel = MotionEvent.obtain(event);
+          cancel.setAction(MotionEvent.ACTION_CANCEL);
+          super.dispatchTouchEvent(cancel);
+          cancel.recycle();
+          gestureConsuming = true;
+        }
+        int width = getWindow().getDecorView().getWidth();
+        int height = getWindow().getDecorView().getHeight();
         if (gestureMode == PlayerGestures.AXIS_HORIZONTAL) {
-          if (playingKind.equals("live")) {
+          if (playingKind.equals("live") && !archivePlaying) {
             showGestureOverlay(
                 tr("Live TV cannot seek", "لا يمكن التقديم في البث المباشر"));
           } else {
             long duration = player.getDuration();
             gestureTarget =
-                PlayerGestures.seekTargetMs(
-                    gestureStartPosition, dx, view.getWidth(), duration);
+                PlayerGestures.seekTargetMs(gestureStartPosition, dx, width, duration);
             showGestureOverlay(
                 PlayerGestures.deltaLabel(gestureTarget - gestureStartPosition)
                     + "\n"
                     + PlayerGestures.timeLabel(gestureTarget)
                     + (duration > 0 ? " / " + PlayerGestures.timeLabel(duration) : ""));
           }
-        } else {
-          int percent =
-              PlayerGestures.volumePercent(gestureStartVolume, dy, view.getHeight());
+        } else if (PlayerGestures.verticalAction(gestureDownX, width)
+            == PlayerGestures.VERTICAL_VOLUME) {
+          int percent = PlayerGestures.volumePercent(gestureStartVolume, dy, height);
           setVolumePercent(percent);
           showGestureOverlay((percent == 0 ? "🔇 " : "🔊 ") + percent + "%");
+        } else {
+          int percent =
+              PlayerGestures.brightnessPercent(gestureStartBrightness, dy, height);
+          setBrightnessPercent(percent);
+          showGestureOverlay("☀ " + percent + "%");
         }
         return true;
       }
       case MotionEvent.ACTION_UP:
+        if (!gestureConsuming) return super.dispatchTouchEvent(event);
         if (gestureMode == PlayerGestures.AXIS_HORIZONTAL
-            && !playingKind.equals("live")
+            && !(playingKind.equals("live") && !archivePlaying)
             && gestureTarget != gestureStartPosition)
           player.seekTo(gestureTarget);
-        if (gestureMode != PlayerGestures.AXIS_NONE) {
-          gestureMode = PlayerGestures.AXIS_NONE;
-          main.postDelayed(this::hideGestureOverlay, 500);
-          return true;
-        }
-        return false;
-      case MotionEvent.ACTION_CANCEL:
         gestureMode = PlayerGestures.AXIS_NONE;
+        gestureConsuming = false;
+        main.postDelayed(this::hideGestureOverlay, 500);
+        return true;
+      case MotionEvent.ACTION_CANCEL:
+        if (!gestureConsuming) return super.dispatchTouchEvent(event);
+        gestureMode = PlayerGestures.AXIS_NONE;
+        gestureConsuming = false;
         hideGestureOverlay();
         return true;
       default:
-        return false;
+        return super.dispatchTouchEvent(event);
+    }
+  }
+
+  /** Touches starting on chrome bars or the seek bar are never gestures. */
+  private boolean gestureExcludedZone(float x, float y) {
+    if (insideVisible(playerChrome, x, y, 0)) return true;
+    if (insideVisible(episodeBar, x, y, dp(8))) return true;
+    if (insideVisible(channelBar, x, y, dp(8))) return true;
+    return insideVisible(exoView("exo_progress"), x, y, dp(28));
+  }
+
+  private boolean insideVisible(View view, float x, float y, int pad) {
+    if (view == null || view.getVisibility() != View.VISIBLE) return false;
+    int[] loc = new int[2];
+    view.getLocationOnScreen(loc);
+    return x >= loc[0] - pad
+        && x <= loc[0] + view.getWidth() + pad
+        && y >= loc[1] - pad
+        && y <= loc[1] + view.getHeight() + pad;
+  }
+
+  private int currentBrightnessPercent() {
+    float value = getWindow().getAttributes().screenBrightness;
+    if (value >= 0) return Math.round(value * 100f);
+    try {
+      int system =
+          android.provider.Settings.System.getInt(
+              getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS);
+      return Math.max(1, Math.round(system * 100f / 255f));
+    } catch (Exception ignored) {
+      return 50;
+    }
+  }
+
+  private void setBrightnessPercent(int percent) {
+    WindowManager.LayoutParams attrs = getWindow().getAttributes();
+    attrs.screenBrightness = Math.max(0.01f, percent / 100f);
+    getWindow().setAttributes(attrs);
+  }
+
+  private void restoreBrightness() {
+    WindowManager.LayoutParams attrs = getWindow().getAttributes();
+    if (attrs.screenBrightness >= 0) {
+      attrs.screenBrightness = -1f;
+      getWindow().setAttributes(attrs);
     }
   }
 
@@ -3692,7 +3774,14 @@ public class MainActivity extends Activity {
     if (playerDownloadButton == null) return;
     String state = playerDownloadState();
     boolean live = playingKind.equals("live");
-    playerDownloadButton.setText(state.equals("done") ? "✓" : state.equals("active") ? "⏳" : "⬇");
+    if (state.isEmpty()) {
+      playerDownloadButton.setText("");
+      playerDownloadButton.setCompoundDrawablesRelativeWithIntrinsicBounds(
+          R.drawable.ic_download, 0, 0, 0);
+    } else {
+      playerDownloadButton.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0);
+      playerDownloadButton.setText(state.equals("done") ? "✓" : "⏳");
+    }
     playerDownloadButton.setAlpha(live ? 0.45f : 1f);
     playerDownloadButton.setContentDescription(
         live
@@ -6948,6 +7037,7 @@ public class MainActivity extends Activity {
   }
 
   private void stopPlayer() {
+    restoreBrightness();
     remember();
     playGeneration++;
     release();
