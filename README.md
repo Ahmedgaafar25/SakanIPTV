@@ -271,6 +271,14 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.19.1 — Choose another server on sign-in failure
+
+- When sign-in fails (timeout, unreachable, auth) and two or more
+  accounts are saved, the failure screen shows a prominent
+  "Choose another server" button opening the account list to switch
+  and sign in, plus an "Add a new account" option. Back also opens
+  the account chooser, so a down server no longer traps the app.
+
 ## Version 1.19.0 — IMDb ratings and mobile downloads
 
 - Movie/series/episode cards show an "IMDb ★ x.x" badge when the
