@@ -5,6 +5,7 @@ import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.os.*;
 import android.view.*;
 import android.webkit.*;
@@ -76,6 +77,12 @@ public class MainActivity extends Activity {
       Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
   private LinearLayout episodeBar;
   private Button episodeSpeedButton, episodeAspectButton, episodeNextButton;
+  private Button playerDownloadButton;
+  private TextView gestureOverlay;
+  private float gestureDownX, gestureDownY;
+  private int gestureMode;
+  private long gestureStartPosition, gestureTarget;
+  private int gestureStartVolume;
   private volatile List<Provider.Item> cachedEpisodes;
   private volatile String cachedEpisodesParentId = "";
   private boolean loadingLiveChannels = false;
@@ -2935,6 +2942,21 @@ public class MainActivity extends Activity {
     playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
     playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
     playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+    gestureOverlay = new TextView(this);
+    gestureOverlay.setTextColor(Color.WHITE);
+    gestureOverlay.setTextSize(22);
+    gestureOverlay.setGravity(Gravity.CENTER);
+    gestureOverlay.setPadding(dp(20), dp(12), dp(20), dp(12));
+    android.graphics.drawable.GradientDrawable gestureBg =
+        new android.graphics.drawable.GradientDrawable();
+    gestureBg.setColor(0xd908101d);
+    gestureBg.setCornerRadius(dp(14));
+    gestureBg.setStroke(dp(2), FOCUS_BLUE);
+    gestureOverlay.setBackground(gestureBg);
+    gestureOverlay.setVisibility(View.GONE);
+    playerStage.addView(
+        gestureOverlay, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    if (deviceMode().equals("mobile")) playerView.setOnTouchListener(this::playerTouch);
     streamLoading = new ProgressBar(this);
     playerStage.addView(
         streamLoading, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
@@ -3457,6 +3479,13 @@ public class MainActivity extends Activity {
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     title.setPadding(dp(8), 0, dp(8), 0);
     playerHeader.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
+    playerDownloadButton = null;
+    if (deviceMode().equals("mobile")) {
+      playerDownloadButton = playerButton("⬇", this::playerDownload);
+      playerDownloadButton.setTextSize(20);
+      playerHeader.addView(playerDownloadButton, new LinearLayout.LayoutParams(dp(48), dp(44)));
+      updatePlayerDownloadButton();
+    }
     Button rotate = playerButton("⟳", this::rotatePlayback);
     rotate.setTextSize(24);
     rotate.setContentDescription(tr("Rotate screen", "تدوير الشاشة"));
@@ -3529,6 +3558,199 @@ public class MainActivity extends Activity {
     mediaState();
   }
 
+
+  /**
+   * Mobile swipe gestures on the video surface: horizontal = seek
+   * (right forward, left back, commit on release), vertical = volume
+   * (up louder, down quieter). Taps fall through to PlayerView so
+   * tap-to-show-controls keeps working; once a swipe is recognised the
+   * gesture is consumed so controls do not toggle. Seekbar/buttons are
+   * child views and keep their own touches.
+   */
+  private boolean playerTouch(View view, MotionEvent event) {
+    if (previewMode || pipActive() || player == null) return false;
+    switch (event.getActionMasked()) {
+      case MotionEvent.ACTION_DOWN:
+        gestureDownX = event.getX();
+        gestureDownY = event.getY();
+        gestureMode = PlayerGestures.AXIS_NONE;
+        gestureStartPosition = Math.max(0, player.getCurrentPosition());
+        gestureTarget = gestureStartPosition;
+        gestureStartVolume = currentVolumePercent();
+        return false;
+      case MotionEvent.ACTION_POINTER_DOWN:
+        gestureMode = -1; // multi-touch cancels without committing
+        hideGestureOverlay();
+        return true;
+      case MotionEvent.ACTION_MOVE: {
+        if (gestureMode == -1) return true;
+        float dx = event.getX() - gestureDownX, dy = event.getY() - gestureDownY;
+        if (gestureMode == PlayerGestures.AXIS_NONE)
+          gestureMode = PlayerGestures.axis(dx, dy, dp(24));
+        if (gestureMode == PlayerGestures.AXIS_NONE) return false;
+        if (gestureMode == PlayerGestures.AXIS_HORIZONTAL) {
+          if (playingKind.equals("live")) {
+            showGestureOverlay(
+                tr("Live TV cannot seek", "لا يمكن التقديم في البث المباشر"));
+          } else {
+            long duration = player.getDuration();
+            gestureTarget =
+                PlayerGestures.seekTargetMs(
+                    gestureStartPosition, dx, view.getWidth(), duration);
+            showGestureOverlay(
+                PlayerGestures.deltaLabel(gestureTarget - gestureStartPosition)
+                    + "\n"
+                    + PlayerGestures.timeLabel(gestureTarget)
+                    + (duration > 0 ? " / " + PlayerGestures.timeLabel(duration) : ""));
+          }
+        } else {
+          int percent =
+              PlayerGestures.volumePercent(gestureStartVolume, dy, view.getHeight());
+          setVolumePercent(percent);
+          showGestureOverlay((percent == 0 ? "🔇 " : "🔊 ") + percent + "%");
+        }
+        return true;
+      }
+      case MotionEvent.ACTION_UP:
+        if (gestureMode == PlayerGestures.AXIS_HORIZONTAL
+            && !playingKind.equals("live")
+            && gestureTarget != gestureStartPosition)
+          player.seekTo(gestureTarget);
+        if (gestureMode != PlayerGestures.AXIS_NONE) {
+          gestureMode = PlayerGestures.AXIS_NONE;
+          main.postDelayed(this::hideGestureOverlay, 500);
+          return true;
+        }
+        return false;
+      case MotionEvent.ACTION_CANCEL:
+        gestureMode = PlayerGestures.AXIS_NONE;
+        hideGestureOverlay();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private void showGestureOverlay(String text) {
+    if (gestureOverlay == null) return;
+    gestureOverlay.setText(text);
+    gestureOverlay.setVisibility(View.VISIBLE);
+    gestureOverlay.bringToFront();
+  }
+
+  private void hideGestureOverlay() {
+    if (gestureOverlay != null) gestureOverlay.setVisibility(View.GONE);
+  }
+
+  private int currentVolumePercent() {
+    AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+    if (audio == null) return 50;
+    int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+    if (max <= 0) return 50;
+    return Math.round(
+        audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max);
+  }
+
+  private void setVolumePercent(int percent) {
+    AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+    if (audio == null) return;
+    int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+    audio.setStreamVolume(
+        AudioManager.STREAM_MUSIC, Math.round(percent * max / 100f), 0);
+  }
+
+  /** Download state for the playing item: "", "active" or "done". */
+  private String playerDownloadState() {
+    if (playing == null || playingKind.equals("live")) return "";
+    try {
+      DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+      JSONArray records = downloadRecords();
+      for (int i = records.length() - 1; i >= 0; i--) {
+        JSONObject record = records.getJSONObject(i);
+        if (!record.optString("kind").equals(playingKind)
+            || !record.optString("uid").equals(playing.uid)) continue;
+        try (android.database.Cursor cursor =
+            manager.query(new DownloadManager.Query().setFilterById(record.optLong("id")))) {
+          if (cursor != null && cursor.moveToFirst()) {
+            String state =
+                DownloadNames.state(
+                    cursor.getInt(
+                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)));
+            if (state.equals("running") || state.equals("pending") || state.equals("paused"))
+              return "active";
+            if (state.equals("done")) return "done";
+          }
+        }
+        return "";
+      }
+    } catch (Exception ignored) {
+    }
+    return "";
+  }
+
+  private void updatePlayerDownloadButton() {
+    if (playerDownloadButton == null) return;
+    String state = playerDownloadState();
+    boolean live = playingKind.equals("live");
+    playerDownloadButton.setText(state.equals("done") ? "✓" : state.equals("active") ? "⏳" : "⬇");
+    playerDownloadButton.setAlpha(live ? 0.45f : 1f);
+    playerDownloadButton.setContentDescription(
+        live
+            ? tr("Live channels cannot be downloaded", "لا يمكن تحميل القنوات المباشرة")
+            : state.equals("done")
+                ? tr("Downloaded", "تم التحميل")
+                : state.equals("active")
+                    ? tr("Downloading", "جارٍ التحميل")
+                    : tr("Download", "تحميل"));
+  }
+
+  /** Header download button (mobile): same flow as the card download. */
+  private void playerDownload() {
+    if (playing == null) return;
+    if (playingKind.equals("live") || playing.folder) {
+      Toast.makeText(
+              this,
+              tr("Live channels cannot be downloaded.", "لا يمكن تحميل القنوات المباشرة."),
+              Toast.LENGTH_SHORT)
+          .show();
+      return;
+    }
+    String state = playerDownloadState();
+    if (state.equals("active")) {
+      Toast.makeText(this, tr("Already downloading…", "جارٍ التحميل بالفعل…"), Toast.LENGTH_SHORT)
+          .show();
+      return;
+    }
+    if (state.equals("done")) {
+      Toast.makeText(
+              this,
+              tr(
+                  "Already downloaded (Settings > Downloads).",
+                  "تم تحميله بالفعل (الإعدادات ← التحميلات)."),
+              Toast.LENGTH_SHORT)
+          .show();
+      return;
+    }
+    String kind = playingKind, uid = playing.uid;
+    new AlertDialog.Builder(this)
+        .setTitle(tr("Download to phone", "تحميل على الموبايل"))
+        .setMessage(
+            playing.name
+                + "\n"
+                + tr(
+                    "Saved to Downloads/SakanIPTV. Files are usually large; Wi-Fi is recommended.",
+                    "سيتم التحميل في مجلد Downloads/SakanIPTV. الملفات كبيرة عادة، ويفضل استخدام الواي فاي."))
+        .setPositiveButton(
+            tr("Download", "تحميل"),
+            (dialog, which) -> {
+              startDownload(kind, uid);
+              Toast.makeText(this, tr("Download started…", "بدأ التحميل…"), Toast.LENGTH_SHORT)
+                  .show();
+              main.postDelayed(this::updatePlayerDownloadButton, 1500);
+            })
+        .setNegativeButton(tr("Cancel", "إلغاء"), null)
+        .show();
+  }
 
   /** Bottom button row for series episodes: Episodes | Aspect | Speed | Next. */
   private LinearLayout buildEpisodeBar() {
