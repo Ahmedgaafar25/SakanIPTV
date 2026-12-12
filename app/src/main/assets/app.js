@@ -1643,15 +1643,21 @@ function connectAccount(key) {
 }
 function showConnectionFailure(d) {
   state.startupPending = false;
+  const multiple = (state.accounts || []).length >= 2;
   showModal(
     "connection-error",
     '<h2>تعذر تسجيل الدخول</h2><p class="login-failure" role="alert">' +
       esc(d.message || "راجع رابط السيرفر وبيانات الدخول.") +
-      '</p><div class="form-actions"><button class="primary" id="retryLogin">إعادة المحاولة</button><button class="secondary" id="editLogin">تعديل البيانات</button></div><button class="quiet" id="chooseAccount">حساب آخر</button>',
+      '</p><div class="form-actions"><button class="primary" id="retryLogin">إعادة المحاولة</button>' +
+      (multiple
+        ? '<button class="secondary" id="chooseAccount">اختيار سيرفر آخر</button>'
+        : "") +
+      '<button class="secondary" id="editLogin">تعديل البيانات</button><button class="secondary" id="addAccount">إضافة حساب جديد</button></div>',
   );
   $("#retryLogin").onclick = () => connectAccount(state.lastLoginKey);
   $("#editLogin").onclick = () => call("edit", { key: state.lastLoginKey });
-  $("#chooseAccount").onclick = showAccounts;
+  if (multiple) $("#chooseAccount").onclick = showAccounts;
+  $("#addAccount").onclick = showAccounts;
 }
 function installSearchToggle() {
   const head = $("#content .catalog-head"),
