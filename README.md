@@ -271,6 +271,24 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.19.3 — Scroll, long-press and gesture regressions fixed
+
+- List scrolling restored: 1.19.2 registered a document scroll
+  listener on every card, so large catalogues froze while scrolling.
+  There is now one shared scroll timestamp; the options sheet opens
+  only on a ~600 ms stationary hold and never during/after a scroll,
+  a fling, a scroll-stop pause, multi-touch or WebView's own
+  long-touch `contextmenu` (including when it reports button 2).
+- Mobile player gestures actually work in the full player (1.19.2
+  wired them only into the preview player): horizontal swipe seeks,
+  vertical swipe on the right half adjusts volume, vertical swipe on
+  the left half adjusts screen brightness, each with an overlay.
+  Taps still toggle controls; header/episode/seek-bar touches are
+  never gestures. Live TV keeps volume/brightness and shows a
+  cannot-seek message.
+- Player download button uses a proper large download icon instead
+  of a small text arrow (⏳ while downloading, ✓ when done).
+
 ## Version 1.19.2 — Long-press only on deliberate hold
 
 - Mobile player swipe gestures: horizontal swipe seeks (right
