@@ -3200,12 +3200,12 @@ window.NativeEvents = function (raw) {
 // a document scroll listener per button; with a large catalogue that
 // meant thousands of listeners firing on every scroll frame, which
 // froze list scrolling on the phone.)
-let lastListScrollAt = 0,
+let lastListScrollSeq = 0,
   lastTouchEndedAt = 0;
 document.addEventListener(
   "scroll",
   () => {
-    lastListScrollAt = Date.now();
+    lastListScrollSeq++;
   },
   { capture: true, passive: true },
 );
@@ -3216,7 +3216,7 @@ function attachLongPress(button, action) {
     keyHeld = false,
     activePointer = null,
     gestureCancelled = false,
-    downAt = 0;
+    downScrollSeq = 0;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
@@ -3232,7 +3232,7 @@ function attachLongPress(button, action) {
       timer = null;
       // A scroll that began after this touch went down means the user
       // is browsing, however still the finger looks now.
-      if (gestureCancelled || (downAt && lastListScrollAt >= downAt)) return;
+      if (gestureCancelled || lastListScrollSeq !== downScrollSeq) return;
       held = true;
       action();
     }, 600);
@@ -3247,7 +3247,7 @@ function attachLongPress(button, action) {
     }
     activePointer = e.pointerId ?? "mouse";
     gestureCancelled = false;
-    downAt = Date.now();
+    downScrollSeq = lastListScrollSeq;
     origin = { x: e.clientX, y: e.clientY };
     start();
   });
@@ -3299,7 +3299,6 @@ function attachLongPress(button, action) {
       e.pointerType === "pen" ||
       activePointer !== null ||
       gestureCancelled ||
-      (downAt && lastListScrollAt >= downAt) ||
       Date.now() - lastTouchEndedAt < 800
     )
       return;
@@ -3322,7 +3321,7 @@ function attachLongPress(button, action) {
       if (!keyHeld) {
         keyHeld = true;
         gestureCancelled = false;
-        downAt = Date.now();
+        downScrollSeq = lastListScrollSeq;
         start();
       }
     }
