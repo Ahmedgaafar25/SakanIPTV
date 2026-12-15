@@ -30,6 +30,14 @@ const icons = {
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
   download: '<path d="M12 3v12m0 0 5-5m-5 5-5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  calendar:
+    '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h.01M12 14h.01M17 14h.01M7 17.5h.01M12 17.5h.01M17 17.5h.01"/>',
+  heart:
+    '<path d="M12 20.5S3.5 15.5 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.9-8.5 10.9-8.5 10.9Z"/>',
+  swap: '<path d="M7 4 3.5 7.5 7 11M3.5 7.5H17M17 13l3.5 3.5L17 20M20.5 16.5H7"/>',
+  popcorn:
+    '<path d="M5 10h14l-1.6 11H6.6Z"/><path d="M8.5 10 10 21M15.5 10 14 21M12 10v11"/><path d="M6 10a3 3 0 0 1 1-5.8A3.5 3.5 0 0 1 12 3a3.5 3.5 0 0 1 5 1.2A3 3 0 0 1 18 10"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
 };
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -815,7 +823,7 @@ function timeLabel(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
   return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
-function watchBar(item, kind) {
+function watchBar(item, kind, showPercent) {
   if (kind === "live" || item.folder) return "";
   const saved = watchEntry(item, kind),
     position = Math.max(0, Number(saved.positionMs) || 0),
@@ -838,7 +846,13 @@ function watchBar(item, kind) {
         ? timeLabel(position) + (duration ? " / " + timeLabel(duration) : "")
         : I18n.translate("لم تبدأ المشاهدة"),
     ) +
-    "</small></div>"
+    "</small>" +
+    (showPercent && duration > 0
+      ? '<small class="watch-percent" data-provider>' +
+        Math.round(value / 10) +
+        "%</small>"
+      : "") +
+    "</div>"
   );
 }
 function episodeSeasonOf(item) {
@@ -969,7 +983,7 @@ function card(item, kind) {
   );
 }
 function sectionName(kind) {
-  return { live: "مباشر", series: "مسلسلات", vod: "أفلام" }[kind];
+  return { live: "البث المباشر", series: "المسلسلات", vod: "الأفلام" }[kind];
 }
 function subscriptionHTML() {
   let value = "غير متاح من المزوّد";
@@ -1070,18 +1084,29 @@ function recentCard(item) {
         "</small>"
       : "") +
     "</button>" +
-    watchBar(item, kind) +
+    watchBar(item, kind, true) +
     remaining +
     "</article>"
   );
 }
 function homeRecentsHTML() {
   const items = homeRecents();
-  if (!items.length) return "";
   return (
-    '<section class="home-recents" aria-label="آخر المشاهدات"><h2 class="home-recents-title">آخر المشاهدات</h2><div class="home-recents-row">' +
-    items.map(recentCard).join("") +
-    "</div></section>"
+    '<section class="home-recents" aria-label="آخر المشاهدات"><div class="home-recents-head"><h2 class="home-recents-title">' +
+    icon("play") +
+    "<span>آخر المشاهدات</span></h2>" +
+    '<div class="home-pills"><button class="home-pill" data-dashboard-action="favorites">' +
+    icon("heart") +
+    "<span>المفضلة</span></button>" +
+    '<button class="home-pill" data-dashboard-action="recent">' +
+    icon("clock") +
+    "<span>آخر المشاهدات</span></button></div></div>" +
+    (items.length
+      ? '<div class="home-recents-row">' +
+        items.map(recentCard).join("") +
+        "</div>"
+      : '<p class="home-recents-empty">لا توجد مشاهدات أخيرة بعد</p>') +
+    "</section>"
   );
 }
 function formatClockTime(when, ar) {
@@ -1115,56 +1140,84 @@ function lastRefreshLabel(kind) {
             });
   return (ar ? "آخر تحديث: " : "Last updated: ") + date + " " + time;
 }
+function homeTileHTML(kind) {
+  const pending = !!state.refreshing[kind],
+    unsupported =
+      kind === "series" && state.connected && state.connected.mode === "M3U",
+    ar = state.language === "ar",
+    sub = ar
+      ? { live: "Live TV", vod: "Movies", series: "Series" }[kind]
+      : { live: "البث المباشر", vod: "الأفلام", series: "المسلسلات" }[kind];
+  return (
+    '<section class="home-section tile-wrap-' +
+    kind +
+    '"><button class="home-tile tile-' +
+    kind +
+    '" data-section="' +
+    kind +
+    '"><span class="home-symbol" aria-hidden="true">' +
+    icon(kind === "live" ? "tv" : kind === "vod" ? "clapper" : "popcorn") +
+    '</span><span class="home-title">' +
+    sectionName(kind) +
+    '</span><span class="home-subtitle" data-provider>' +
+    sub +
+    '</span></button><button class="section-refresh" data-refresh-kind="' +
+    kind +
+    '" aria-label="' +
+    (ar ? "تحديث المحتوى" : "Refresh content") +
+    '" title="' +
+    (ar ? "تحديث المحتوى" : "Refresh content") +
+    '" ' +
+    (pending || unsupported ? "disabled" : "") +
+    ">" +
+    icon("refresh") +
+    "<span>" +
+    (pending ? "جارٍ التحديث…" : "تحديث المحتوى") +
+    '</span></button><small class="refresh-state" role="status" data-refresh-state="' +
+    kind +
+    '" data-provider>' +
+    (state.refreshError[kind]
+      ? esc(state.refreshError[kind])
+      : unsupported
+        ? "المسلسلات غير متاحة لقوائم M3U حاليًا"
+        : esc(lastRefreshLabel(kind))) +
+    "</small></section>"
+  );
+}
+function homeActionTileHTML(action, iconName, label, subAr, subEn, cls) {
+  const ar = state.language === "ar";
+  return (
+    '<button class="home-tile home-action-tile ' +
+    cls +
+    '" data-dashboard-action="' +
+    action +
+    '"><span class="home-symbol" aria-hidden="true">' +
+    icon(iconName) +
+    '</span><span class="home-title">' +
+    label +
+    '</span><span class="home-subtitle" data-provider>' +
+    (ar ? subEn : subAr) +
+    "</span></button>"
+  );
+}
 function homeHTML() {
   let html =
     '<section class="home-clock" aria-label="' +
     (state.language === "ar" ? "التاريخ والوقت" : "Date and time") +
     '"><time id="homeTime" data-provider></time><time id="homeDate" data-provider></time></section><div class="home-menu" aria-label="' +
     (state.language === "ar" ? "الأقسام" : "Sections") +
-    '">';
-  for (const kind of ["live", "vod", "series"]) {
-    const pending = !!state.refreshing[kind],
-      unsupported =
-        kind === "series" &&
-        state.connected &&
-        state.connected.mode === "M3U";
-    html +=
-      '<section class="home-section"><button class="home-tile tile-' +
-      kind +
-      '" data-section="' +
-      kind +
-      '"><span class="home-symbol" aria-hidden="true">' +
-      icon(kind === "live" ? "tv" : kind === "vod" ? "camera" : "clapper") +
-      '</span><span class="home-title">' +
-      sectionName(kind) +
-      '</span></button><button class="section-refresh" data-refresh-kind="' +
-      kind +
-      '" ' +
-      (pending || unsupported ? "disabled" : "") +
-      ">" +
-      icon("refresh") +
-      "<span>" +
-      (pending ? "جارٍ التحديث…" : "تحديث المحتوى") +
-      '</span></button><small class="refresh-state" role="status" data-refresh-state="' +
-      kind +
-      '" data-provider>' +
-      (state.refreshError[kind]
-        ? esc(state.refreshError[kind])
-        : unsupported
-          ? "المسلسلات غير متاحة لقوائم M3U حاليًا"
-          : esc(lastRefreshLabel(kind))) +
-      "</small></section>";
-  }
-  html +=
-    "</div>" +
+    '">' +
+    homeTileHTML("live") +
+    '<div class="home-grid">' +
+    homeTileHTML("vod") +
+    homeTileHTML("series") +
+    homeActionTileHTML("settings", "settings", "الإعدادات", "الإعدادات", "Settings", "tile-settings") +
+    homeActionTileHTML("guide", "calendar", "دليل البرامج", "دليل البرامج", "Programme Guide", "tile-guide") +
+    homeActionTileHTML("accounts", "swap", "حساباتي", "الحسابات", "Accounts", "tile-accounts") +
+    homeActionTileHTML("refresh", "refresh", "تحديث المحتوى", "تحديث المحتوى", "Refresh", "tile-refresh-all") +
+    "</div></div>" +
     homeRecentsHTML() +
-    '<div class="dashboard-shortcuts"><button data-dashboard-action="guide">' +
-    icon("tv") +
-    '<span>دليل البرامج</span></button><button data-dashboard-action="accounts">' +
-    icon("user") +
-    '<span>حساباتي</span></button><button data-dashboard-action="settings">' +
-    icon("settings") +
-    '<span>الإعدادات</span></button></div><footer class="dashboard-footer">' +
+    '<footer class="dashboard-footer">' +
     subscriptionHTML() +
     '<span class="logged-user"><span>الحساب المتصل</span><strong data-provider>' +
     esc(state.connected?.name || "") +
@@ -1835,9 +1888,26 @@ function wireContent() {
   document.querySelectorAll("[data-dashboard-action]").forEach(
     (b) =>
       (b.onclick = () => {
-        if (b.dataset.dashboardAction === "settings") showSettings();
-        else if (b.dataset.dashboardAction === "accounts") showAccounts();
-        else {
+        const action = b.dataset.dashboardAction;
+        if (action === "settings") showSettings();
+        else if (action === "accounts") showAccounts();
+        else if (action === "refresh") refreshAllContent();
+        else if (action === "favorites") {
+          if (!state.connected) {
+            showAccounts();
+            return;
+          }
+          openPage("live");
+          state.liveFilter = "favorites";
+          state.category = "*";
+          render();
+        } else if (action === "recent") {
+          const first = document.querySelector(".home-recents-row .open-card");
+          if (first) {
+            first.focus();
+            first.scrollIntoView({ block: "nearest", inline: "start" });
+          } else toast("لا توجد مشاهدات أخيرة بعد");
+        } else {
           openPage("live");
           toast("اختر قناة لعرض دليل البرامج من خياراتها.");
         }
@@ -2640,7 +2710,7 @@ function showSettings() {
     (state.deviceMode === "mobile"
       ? '<div class="update-settings"><h3>التحميلات</h3><p class="settings-note">الأفلام والحلقات المحملة على الموبايل في مجلد Downloads/SakanIPTV.</p><div id="downloadsList"></div><div class="form-actions"><button type="button" class="secondary" id="refreshDownloads">تحديث القائمة</button></div></div>'
       : "") +
-    '<div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.19.0 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
+    '<div class="update-settings"><h3>النسخة الاحتياطية</h3><p class="settings-note">احفظ الحسابات والمفضلة والإعدادات في ملف مشفر بكلمة مرور، أو استعدها على جهاز آخر. الاستيراد يستبدل البيانات الحالية.</p><div class="form-actions"><button type="button" class="secondary" id="exportBackup">تصدير نسخة مشفرة</button><button type="button" class="secondary" id="importBackup">استيراد نسخة</button></div></div><div class="update-settings"><h3>تحديثات التطبيق</h3><div class="field"><label for="updateRepository">مستودع GitHub العام</label><input id="updateRepository" placeholder="owner/repository" readonly tabindex="-1" aria-readonly="true" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="settings-note">يتم فحص التحديثات تلقائيًا في الخلفية كل مرة تفتح فيها التطبيق، ويظهر تنبيه عند توفر إصدار أحدث.</p><button type="button" class="secondary" id="checkUpdates">فحص التحديثات الآن</button><p class="settings-note">يجب أن يحتوي آخر إصدار منشور على APK موقّع وملف update.json. ستؤكد التثبيت في أندرويد بعد التحقق من التوقيع.</p></div><div class="form-actions"><button class="primary" id="saveSettings">حفظ الإعدادات</button><button class="secondary" id="manageAccounts">إدارة الحسابات</button></div><p class="quiet">Sakan IPTV 1.20.0 · بيانات دخولك محفوظة مشفّرة على جهازك</p>',
   );
   $("#deviceMode").value = state.deviceMode;
   renderDownloads();
@@ -3534,25 +3604,27 @@ document.addEventListener("keydown", (e) => {
   // "Refresh content" jumped straight to "Programme guide".
   if (state.page === "home" && vertical && active.closest("#content")) {
     const rows = [
-      ".home-tile",
-      ".section-refresh",
+      '[data-section="live"],[data-section="vod"],[data-section="series"],[data-dashboard-action="settings"]',
+      '[data-dashboard-action="guide"],[data-dashboard-action="accounts"],[data-dashboard-action="refresh"]',
+      ".home-pill",
       ".home-recents-row .open-card",
-      "[data-dashboard-action]",
     ].map((sel) =>
       [...document.querySelectorAll(sel)].filter((el) =>
         candidates.includes(el),
       ),
     );
+    const isLive = active.dataset && active.dataset.section === "live";
     const rowAt = rows.findIndex((row) => row.includes(active));
     if (rowAt >= 0) {
       const step = e.key === "ArrowDown" ? 1 : -1;
       let target = null;
-      for (let r = rowAt + step; r >= 0 && r < rows.length; r += step) {
+      const from = isLive && step > 0 ? 1 : rowAt;
+      for (let r = from + step; r >= 0 && r < rows.length; r += step) {
         if (!rows[r].length) continue; // e.g. no recents: skip cleanly
         // Entering Recently watched always lands on its first card
         // (leftmost in English, first in RTL order), not the nearest
         // by centre, which dropped focus on the second card.
-        if (r === 2) {
+        if (r === 3) {
           target = rows[r][0];
           break;
         }

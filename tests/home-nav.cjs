@@ -2,9 +2,11 @@ const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs");
 const assert = require("assert");
 
-// Home DPAD rows: Down from "Refresh content" must land on Recently
-// watched, not jump to "Programme guide" (geometry scoring let the
-// wide pill below beat the narrower recents cards).
+// 1.20.0 home: tall Live tile + 3x2 neon grid, Favorites/Recent pills,
+// small recently-watched posters. DPAD rows are deterministic:
+// [live,movies,series,settings] -> [guide,accounts,refresh] -> pills
+// -> recents (first card on entry). Down from the tall Live tile skips
+// the second grid row and lands on the pills.
 function boot(language) {
   const errors = [];
   const vc = new VirtualConsole();
@@ -31,37 +33,27 @@ function boot(language) {
   return { dom, w, d, calls, errors, event };
 }
 
-// Photo-like geometry: wide refresh/guide pills share a centre column,
-// recents cards are narrower and offset, so old scoring skipped them.
 function layout(d) {
-  const place = (sel, x, y, width, height, gap) =>
-    [...d.querySelectorAll(sel)].forEach((el, i) => {
-      const left = x + i * (width + gap);
-      el.getBoundingClientRect = () => ({
-        x: left,
-        y,
-        left,
-        top: y,
-        width,
-        height,
-        right: left + width,
-        bottom: y + height,
-      });
-      el.getClientRects = () => [el.getBoundingClientRect()];
+  const place = (el, x, y, width, height) => {
+    el.getBoundingClientRect = () => ({
+      x, y, left: x, top: y, width, height, right: x + width, bottom: y + height,
     });
-  place(".home-tile", 100, 0, 360, 200, 40);
-  place(".section-refresh", 100, 220, 360, 50, 40);
-  place(".home-recents-row .open-card", 520, 320, 200, 180, 20);
-  place("[data-dashboard-action]", 60, 560, 460, 60, 40);
-  // Everything else (header/sidebar) sits far above.
+    el.getClientRects = () => [el.getBoundingClientRect()];
+  };
+  place(d.querySelector('[data-section="live"]'), 40, 0, 340, 420);
+  const grid = [
+    '[data-section="vod"]', '[data-section="series"]',
+    '[data-dashboard-action="settings"]', '[data-dashboard-action="guide"]',
+    '[data-dashboard-action="accounts"]', '[data-dashboard-action="refresh"]',
+  ];
+  grid.forEach((sel, i) =>
+    place(d.querySelector(sel), 420 + (i % 3) * 300, Math.floor(i / 3) * 220, 280, 200));
+  [...d.querySelectorAll(".home-pill")].forEach((el, i) =>
+    place(el, 900 + i * 220, 450, 200, 44));
+  [...d.querySelectorAll(".home-recents-row .open-card")].forEach((el, i) =>
+    place(el, 40 + i * 190, 520, 175, 150));
   for (const el of d.querySelectorAll("button,input,select")) {
-    if (!el.getClientRects || !el.getClientRects().length) {
-      el.getBoundingClientRect = () => ({
-        x: 0, y: -200, left: 0, top: -200, width: 80, height: 40,
-        right: 80, bottom: -160,
-      });
-      el.getClientRects = () => [el.getBoundingClientRect()];
-    }
+    if (!el.getClientRects || !el.getClientRects().length) place(el, 0, -200, 80, 40);
   }
 }
 
@@ -75,87 +67,91 @@ for (const language of ["en", "ar"]) {
   const b = boot(language);
   const d = b.d;
   b.event("history", {
-    items: [10, 9, 8, 7].map((n) => ({
+    items: [10, 9, 8, 7, 6, 5, 4].map((n) => ({
       id: String(n),
       uid: "item:" + n,
       kind: "series",
       name: "S1 Episode " + n,
       parent: "Show",
       watchedAt: n,
+      positionMs: 300000,
+      durationMs: 600000,
     })),
   });
-  assert.equal(d.querySelectorAll(".home-recents .recent-card").length, 4);
+  assert.equal(d.querySelectorAll(".home-tile").length, 7, language + " seven tiles");
+  assert.equal(d.querySelectorAll(".home-recents .recent-card").length, 7);
+  assert.equal(d.querySelector(".recent-card .watch-percent").textContent, "50%");
   layout(d);
+  const cards = [...d.querySelectorAll(".home-recents-row .open-card")];
 
-  // Tile -> refresh pill -> recents card -> Programme guide, first try.
-  d.querySelector('[data-section="live"]').focus();
+  // Movies -> Programme guide -> pills -> first recent card.
+  d.querySelector('[data-section="vod"]').focus();
   key(b, "ArrowDown");
-  assert.equal(d.activeElement.dataset.refreshKind, "live", language + " tile->refresh");
+  assert.equal(d.activeElement.dataset.dashboardAction, "guide", language + " movies->guide");
   key(b, "ArrowDown");
-  assert(
-    d.activeElement.closest(".home-recents-row"),
-    language + " refresh->recents, got " + d.activeElement.outerHTML.slice(0, 120),
-  );
-  const recent = d.activeElement;
-  // Entering recents lands on the FIRST card, not the nearest/second.
-  assert.equal(
-    recent,
-    d.querySelector(".home-recents-row .open-card"),
-    language + " refresh->first recent card",
-  );
+  assert(d.activeElement.classList.contains("home-pill"), language + " guide->pill");
   key(b, "ArrowDown");
-  assert(d.activeElement.dataset.dashboardAction, language + " recents->shortcuts row");
-  d.querySelector('[data-dashboard-action="guide"]').focus();
+  assert.equal(d.activeElement, cards[0], language + " pill->first recent card");
   // Down past the last row stays put.
   key(b, "ArrowDown");
-  assert.equal(d.activeElement.dataset.dashboardAction, "guide", language + " last row stays");
-  // Up is symmetric.
+  assert.equal(d.activeElement, cards[0], language + " last row stays");
+  // Up is symmetric back to the grid.
   key(b, "ArrowUp");
-  assert(d.activeElement.closest(".home-recents-row"), language + " guide->recents");
+  assert(d.activeElement.classList.contains("home-pill"), language + " recents->pill");
   key(b, "ArrowUp");
-  assert(d.activeElement.classList.contains("section-refresh"), language + " recents->refresh");
+  assert(d.activeElement.dataset.dashboardAction, language + " pill->grid row2");
   key(b, "ArrowUp");
-  assert(d.activeElement.classList.contains("home-tile"), language + " refresh->tile");
-  assert(recent !== d.activeElement);
+  assert(d.activeElement.classList.contains("home-tile"), language + " grid row2->row1");
 
-  // Even from the third refresh pill, recents entry is the first card.
-  layout(d);
-  d.querySelector('[data-refresh-kind="series"]').focus();
+  // Tall Live tile: Down goes straight to the pills, not row 2.
+  d.querySelector('[data-section="live"]').focus();
   key(b, "ArrowDown");
-  assert(d.activeElement.closest(".home-recents-row"), language + " series refresh->recents");
-  const cards = [...d.querySelectorAll(".home-recents-row .open-card")];
-  assert.equal(d.activeElement, cards[0], language + " first recent card from series refresh");
-  // Up into recents from the shortcuts row also lands on the first card.
-  d.querySelector('[data-dashboard-action="guide"]').focus();
-  key(b, "ArrowUp");
-  assert.equal(d.activeElement, cards[0], language + " guide->first recent card");
+  assert(d.activeElement.classList.contains("home-pill"), language + " live->pill");
 
-  // Background re-render keeps the same deterministic path.
-  b.event("history", {
-    items: [{ id: "11", uid: "item:11", kind: "series", name: "S1 Episode 11", parent: "Show", watchedAt: 11 }],
-  });
+  // Settings (row 1) -> Refresh (row 2) -> pills -> first card.
   layout(d);
-  d.querySelector('[data-refresh-kind="live"]').focus();
+  d.querySelector('[data-dashboard-action="settings"]').focus();
   key(b, "ArrowDown");
-  assert(d.activeElement.closest(".home-recents-row"), language + " after re-render refresh->recents");
+  assert.equal(d.activeElement.dataset.dashboardAction, "refresh", language + " settings->refresh");
+  key(b, "ArrowDown");
+  assert(d.activeElement.classList.contains("home-pill"), language + " refresh->pill");
+  key(b, "ArrowDown");
+  assert.equal(d.activeElement, cards[0], language + " refresh path->first card");
 
-  // Empty recents: row skipped cleanly both ways.
+  // Favorites pill opens the live favorites filter; Recent pill focuses
+  // the first poster.
+  layout(d);
+  d.querySelector('[data-dashboard-action="recent"]').click();
+  assert.equal(d.activeElement, cards[0], language + " recent pill focuses first card");
+  d.querySelector('[data-dashboard-action="favorites"]').click();
+  assert(d.querySelector('[data-live-filter="favorites"]'), language + " favorites pill opens live");
+  assert.equal(
+    d.querySelector('[data-live-filter="favorites"]').getAttribute("aria-pressed"),
+    "true",
+    language + " favorites filter active",
+  );
+  d.querySelector('[data-page="home"]').click();
+
+  // Empty recents: section stays with an empty note, row skipped cleanly.
   b.event("history", { items: [] });
-  assert.equal(d.querySelectorAll(".home-recents").length, 0);
+  assert.equal(d.querySelectorAll(".home-recents .recent-card").length, 0);
+  assert(d.querySelector(".home-recents-empty"));
   layout(d);
-  d.querySelector('[data-refresh-kind="live"]').focus();
+  d.querySelector('[data-dashboard-action="guide"]').focus();
   key(b, "ArrowDown");
-  assert.equal(d.activeElement.dataset.dashboardAction, "guide", language + " no recents refresh->guide");
+  assert(d.activeElement.classList.contains("home-pill"), language + " no recents guide->pill");
+  key(b, "ArrowDown");
+  assert(d.activeElement.classList.contains("home-pill"), language + " no recents pill stays");
   key(b, "ArrowUp");
-  assert(d.activeElement.classList.contains("section-refresh"), language + " no recents guide->refresh");
+  assert(d.activeElement.dataset.dashboardAction, language + " no recents pill->grid");
 
   assert.deepEqual(b.errors, []);
   b.dom.window.close();
 }
-// Focus border must not be clipped by the recents scroll container:
-// inline padding exceeds the 3px outline + 2px offset on the first card.
+// Focus border must not be clipped by the recents scroll container.
 const css = fs.readFileSync("app/src/main/assets/app.css", "utf8");
 const rowRule = css.match(/\.home-recents-row \{([^}]*)\}/)[1];
 assert.ok(rowRule.includes("padding: 0.5rem 0.55rem 0.8rem"), "recents row padding clears focus outline");
 assert.ok(rowRule.includes("scroll-padding-inline: 0.55rem"), "recents scroll padding keeps border visible");
-console.log("Home navigation checks passed: refresh->first recent->guide and back, border padding, re-render, empty recents, EN+AR");
+assert.ok(css.includes("calc((100% - 4.8rem) / 7)"), "seven small posters across");
+console.log("Home navigation checks passed: 7 neon tiles, live->pills->first recent, favorites/recent pills, empty recents, EN+AR");

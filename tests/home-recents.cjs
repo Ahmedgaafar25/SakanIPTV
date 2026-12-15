@@ -38,7 +38,8 @@ b.event("state", { deviceMode: "tv", language: "ar", accounts: [] });
 b.event("connected", { key: "test", name: "Test", mode: "XTREAM" });
 
 // Empty history: no recents row on Home, and no catalogue fetch is triggered.
-assert.equal(b.d.querySelector(".home-recents"), null);
+assert.equal(b.d.querySelectorAll(".home-recents .recent-card").length, 0);
+assert(b.d.querySelector(".home-recents-empty"));
 assert.equal(b.calls.filter((c) => c[0] === "catalog").length, 0);
 
 // Mixed history, deliberately out of order with a duplicate and a series folder.
@@ -175,7 +176,8 @@ assert.equal(epCards[2].querySelector(".poster-fallback").textContent, "N");
 
 // Clearing history (e.g. account switch emits empty) removes the row.
 b.event("history", { items: [], progress: [] });
-assert.equal(b.d.querySelector(".home-recents"), null);
+assert.equal(b.d.querySelectorAll(".home-recents .recent-card").length, 0);
+assert(b.d.querySelector(".home-recents-empty"));
 
 assert.deepEqual(b.errors, []);
 b.dom.window.close();

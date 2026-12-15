@@ -414,6 +414,7 @@
       "The stream URL in the playlist is invalid",
     "الملف أكبر من الحد المدعوم": "The file is larger than the supported limit",
     "آخر المشاهدات": "Recently watched",
+    "لا توجد مشاهدات أخيرة بعد": "No recent watching yet",
     قناة: "Channel",
     فيلم: "Movie",
     المتبقي: "Remaining",

@@ -271,6 +271,25 @@ Removed Favorite channels from Home. Favorites remain accessible through the sid
   inner-button outline on recently-watched/poster/channel cards is removed,
   keeping one prominent frame (yellow in dark theme, accent in light).
 
+## Version 1.20.0 — New home screen
+
+- Home redesigned from the approved reference: dark navy, clock on the
+  left, SAKAN IPTV PLAYER logo centred, subscription expiry on the
+  right; a large Live TV tile on the left beside a 3x2 grid (Movies,
+  Series, Settings, Programme Guide, Accounts, Refresh), each icon in
+  its own neon colour with a soft glow and Arabic+English labels.
+- Recently watched posters are smaller — about seven across on a wide
+  screen — with a progress bar and percentage, scrollable by remote
+  and touch. Favorites and Recent pills sit beside the row title.
+- Per-section refresh stays as a small round button on the Live /
+  Movies / Series tiles with its last-updated state under the title;
+  the Refresh tile refreshes everything. Search, theme, accounts and
+  settings remain in the header.
+- DPAD rows are deterministic: grid rows, then pills, then the first
+  recent poster; Down from the tall Live tile goes to the pills.
+  Electric-blue focus frame unchanged. Portrait phones stack the Live
+  tile over a 2-column grid.
+
 ## Version 1.19.3 — Scroll, long-press and gesture regressions fixed
 
 - List scrolling restored: 1.19.2 registered a document scroll
