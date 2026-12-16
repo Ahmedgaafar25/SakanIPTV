@@ -242,6 +242,7 @@
       "Open the last channel when the app starts",
     "إعادة الاتصال الذكية عند انقطاع البث":
       "Smart reconnect when the stream drops",
+    "تشغيل الحلقة التالية تلقائيًا": "Play the next episode automatically",
     "نافذة عائمة تلقائيًا عند مغادرة المشغل":
       "Enter floating playback when leaving the player",
     "الرقابة الأبوية": "Parental controls",

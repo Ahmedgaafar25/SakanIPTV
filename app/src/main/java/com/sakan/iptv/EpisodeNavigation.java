@@ -25,6 +25,22 @@ final class EpisodeNavigation {
     return result;
   }
 
+  /**
+   * Auto-advance only on a natural end of a series episode the user is still
+   * watching: setting on, play intent kept (not paused/exited by the user),
+   * full player (not preview, not catch-up).
+   */
+  static boolean shouldAutoAdvance(
+      boolean enabled, String kind, boolean playIntent, boolean inPlayer,
+      boolean previewMode, boolean archivePlaying) {
+    return enabled
+        && "series".equals(kind)
+        && playIntent
+        && inPlayer
+        && !previewMode
+        && !archivePlaying;
+  }
+
   static String speedLabel(float speed) {
     if (speed == Math.round(speed)) return Math.round(speed) + "x";
     String value = String.valueOf(speed);

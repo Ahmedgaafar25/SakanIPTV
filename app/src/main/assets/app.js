@@ -109,6 +109,7 @@ const state = {
   parentalUnlocked: true,
   openLastChannel: false,
   smartReconnect: true,
+  autoNextEpisode: true,
   pip: true,
   detailItem: null,
   detailLoading: false,
@@ -2706,7 +2707,7 @@ function renderDownloads() {
 function showSettings() {
   showModal(
     "settings",
-    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button><button class="secondary" id="expiryDiagButton">تشخيص تاريخ الانتهاء</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p>' + '<div class="update-settings"><h3>المزامنة مع جهاز آخر</h3><p class="settings-note">زامن سيرفر واحد بين الموبايل والشاشة على نفس الواي فاي برمز QR، من غير سحابة. على الشاشة اعرض الرمز، وعلى الموبايل امسحه، وبعدين اختر اتجاه المزامنة والسيرفر. باقي السيرفرات مش هتتلمس.</p><div class="form-actions">' + (state.deviceMode === "tv" ? '<button type="button" class="secondary" id="syncShowQr">عرض QR للمزامنة</button>' : '<button type="button" class="secondary" id="syncScanQr">مسح QR</button>') + '</div></div>' +
+    '<div class="eyebrow">مشاهدة تناسب جهازك</div><h2>إعدادات التشغيل</h2><div class="field"><label for="deviceMode">نوع الجهاز</label><select id="deviceMode"><option value="mobile">موبايل</option><option value="tv">شاشة</option></select></div><div class="feature-options"><label><input type="checkbox" id="openLastChannel"> فتح آخر قناة عند تشغيل التطبيق</label><label><input type="checkbox" id="smartReconnect"> إعادة الاتصال الذكية عند انقطاع البث</label><label><input type="checkbox" id="autoNextEpisode"> تشغيل الحلقة التالية تلقائيًا</label><label><input type="checkbox" id="pip"> نافذة عائمة تلقائيًا عند مغادرة المشغل</label><div class="form-actions"><button class="secondary" id="parentalButton">الرقابة الأبوية</button><button class="secondary" id="connectionButton">اختبار الاتصال</button><button class="secondary" id="expiryDiagButton">تشخيص تاريخ الانتهاء</button></div><button class="quiet" id="lockNow">قفل الأقسام الآن</button></div><div class="field"><label for="bufferProfile">التخزين المؤقت</label><select id="bufferProfile"><option value="fast">سريع · انتظار أقل</option><option value="balanced">متوازن · موصى به</option><option value="stable">ثبات · تخزين وانتظار أطول</option></select></div><p class="settings-note">يُطبق على البث التالي. التخزين الأكبر قد يزيد تأخير البث ولا يعالج نقص سرعة الإنترنت.</p><button class="secondary" id="organizeLibrary">إظهار وإخفاء الباقات والقنوات</button><div class="field"><label for="language">لغة الواجهة</label><select id="language"><option value="en">English</option><option value="ar">العربية</option></select></div><div class="field"><label for="theme">مظهر الواجهة</label><select id="theme"><option value="light">فاتح</option><option value="dark">داكن</option></select></div><div class="field"><label for="fontSize">حجم الخط</label><select id="fontSize"><option value="small">صغير</option><option value="normal">عادي</option><option value="large">كبير</option><option value="xlarge">كبير جدًا</option></select></div><p>لو قناة لا تعمل، غيّر صيغة البث أو تعريف المشغّل ثم جرّبها مرة أخرى.</p><div class="field"><label for="format">صيغة قنوات Xtream</label><select id="format"><option value="auto">تلقائي — HLS ثم TS</option><option value="hls">HLS أولًا</option><option value="ts">MPEG-TS أولًا</option></select></div><div class="field"><label for="agent">تعريف المشغّل للسيرفر</label><select id="agent"><option value="vlc">VLC — توافق موسّع</option><option value="sakan">Sakan IPTV</option></select></div><p class="settings-note">يتم تجربة الصيغة البديلة تلقائيًا عند فشل تشغيل قنوات Xtream. روابط MAC تُطلب مباشرة من البوابة. تفاصيل الخطأ الفعلية تظهر عند تعذّر التشغيل.</p>' + '<div class="update-settings"><h3>المزامنة مع جهاز آخر</h3><p class="settings-note">زامن سيرفر واحد بين الموبايل والشاشة على نفس الواي فاي برمز QR، من غير سحابة. على الشاشة اعرض الرمز، وعلى الموبايل امسحه، وبعدين اختر اتجاه المزامنة والسيرفر. باقي السيرفرات مش هتتلمس.</p><div class="form-actions">' + (state.deviceMode === "tv" ? '<button type="button" class="secondary" id="syncShowQr">عرض QR للمزامنة</button>' : '<button type="button" class="secondary" id="syncScanQr">مسح QR</button>') + '</div></div>' +
     (state.deviceMode === "mobile"
       ? '<div class="update-settings"><h3>التحميلات</h3><p class="settings-note">الأفلام والحلقات المحملة على الموبايل في مجلد Downloads/SakanIPTV.</p><div id="downloadsList"></div><div class="form-actions"><button type="button" class="secondary" id="refreshDownloads">تحديث القائمة</button></div></div>'
       : "") +
@@ -2719,6 +2720,7 @@ function showSettings() {
   if (state.deviceMode === "mobile") call("downloadsList");
   $("#openLastChannel").checked = state.openLastChannel;
   $("#smartReconnect").checked = state.smartReconnect;
+  $("#autoNextEpisode").checked = state.autoNextEpisode;
   $("#pip").checked = state.pip;
   $("#parentalButton").onclick = () =>
     call("parental", {
@@ -2774,6 +2776,7 @@ function showSettings() {
       automaticUpdates: true,
       openLastChannel: $("#openLastChannel").checked,
       smartReconnect: $("#smartReconnect").checked,
+      autoNextEpisode: $("#autoNextEpisode").checked,
       pip: $("#pip").checked,
     });
     closeModal();
@@ -2855,6 +2858,7 @@ window.NativeEvents = function (raw) {
     state.parentalUnlocked = d.parentalUnlocked !== false;
     state.openLastChannel = !!d.openLastChannel;
     state.smartReconnect = d.smartReconnect !== false;
+    state.autoNextEpisode = d.autoNextEpisode !== false;
     state.pip = d.pip !== false;
     state.language = d.language === "ar" ? "ar" : "en";
     state.theme = d.theme === "dark" ? "dark" : "light";

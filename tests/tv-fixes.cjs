@@ -255,6 +255,7 @@ function boot() {
     "deviceMode",
     "openLastChannel",
     "smartReconnect",
+    "autoNextEpisode",
     "pip",
     "parentalButton",
     "connectionButton",

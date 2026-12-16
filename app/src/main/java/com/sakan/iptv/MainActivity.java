@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
   private FrameLayout playerStage;
   private TextView programmeText;
   private android.media.session.MediaSession mediaSession;
+  private String autoNextFromId = "";
   private boolean playIntent = true,
       playerReady = false,
       archivePlaying = false,
@@ -544,7 +545,7 @@ public class MainActivity extends Activity {
               .put("agent", prefs().getString("agent", "vlc"))
               .put("updateRepository", updates.repository())
               .put("automaticUpdates", updates.automatic())
-              .put("version", "1.19.0")
+              .put("version", "1.20.1")
               .put(
                   "bufferProfile",
                   BufferProfile.of(prefs().getString("bufferProfile", "balanced")).id)
@@ -553,6 +554,7 @@ public class MainActivity extends Activity {
               .put("parentalUnlocked", parental.unlocked())
               .put("openLastChannel", prefs().getBoolean("openLastChannel", false))
               .put("smartReconnect", prefs().getBoolean("smartReconnect", true))
+              .put("autoNextEpisode", prefs().getBoolean("autoNextEpisode", true))
               .put("pip", prefs().getBoolean("pip", true))
               .put("language", language())
               .put("theme", prefs().getString("theme", "light"))
@@ -1468,6 +1470,9 @@ public class MainActivity extends Activity {
               .putBoolean(
                   "smartReconnect",
                   data.optBoolean("smartReconnect", prefs().getBoolean("smartReconnect", true)))
+              .putBoolean(
+                  "autoNextEpisode",
+                  data.optBoolean("autoNextEpisode", prefs().getBoolean("autoNextEpisode", true)))
               .putBoolean("pip", data.optBoolean("pip", prefs().getBoolean("pip", true)))
               .putString("format", f)
               .putString("agent", agent)
@@ -4014,6 +4019,49 @@ public class MainActivity extends Activity {
         });
   }
 
+  /**
+   * Natural end of a series episode: start the next one immediately
+   * (crossing seasons via EpisodeNavigation.next). Guarded so a repeated
+   * STATE_ENDED, a manual pause/exit, or a failed next episode cannot loop.
+   */
+  private void autoPlayNextEpisode() {
+    Provider.Item current = playing;
+    if (current == null || current.id.equals(autoNextFromId)) return;
+    autoNextFromId = current.id;
+    loadEpisodes(
+        episodes -> {
+          if (!EpisodeNavigation.shouldAutoAdvance(
+                  prefs().getBoolean("autoNextEpisode", true),
+                  playingKind,
+                  playIntent,
+                  inPlayer,
+                  previewMode,
+                  archivePlaying)
+              || playing == null
+              || !playing.id.equals(current.id)) return;
+          Provider.Item next = EpisodeNavigation.next(episodes, current.id);
+          if (next == null || next.id.equals(current.id)) {
+            Toast.makeText(
+                    this,
+                    tr("No next episode — series finished", "لا توجد حلقة تالية — انتهى المسلسل"),
+                    Toast.LENGTH_LONG)
+                .show();
+            refreshEpisodeNextState();
+            return;
+          }
+          Toast.makeText(
+                  this,
+                  tr("Next episode: ", "الحلقة التالية: ") + next.name,
+                  Toast.LENGTH_SHORT)
+              .show();
+          // Same engine/settings: speed pref reapplies per attempt and the
+          // reused player's track selection carries over; beginPlayback
+          // records history for the finished episode, and remember() on
+          // ready records the new one for recents/resume.
+          beginPlayback(next, "series", 0, true);
+        });
+  }
+
   private void playerMenu() {
     List<String> labels = new ArrayList<>();
     List<String> icons = new ArrayList<>();
@@ -4669,6 +4717,13 @@ public class MainActivity extends Activity {
             } else {
               remember();
               historyChanged();
+              if (EpisodeNavigation.shouldAutoAdvance(
+                  prefs().getBoolean("autoNextEpisode", true),
+                  playingKind,
+                  playIntent,
+                  inPlayer,
+                  previewMode,
+                  archivePlaying)) autoPlayNextEpisode();
             }
           }
         }

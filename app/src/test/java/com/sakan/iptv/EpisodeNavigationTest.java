@@ -38,6 +38,26 @@ public class EpisodeNavigationTest {
   }
 
   @Test
+  public void autoAdvanceOnlyOnNaturalSeriesEnd() {
+    assertTrue(EpisodeNavigation.shouldAutoAdvance(true, "series", true, true, false, false));
+    // Setting off, movie/live, user paused or exited, preview, catch-up: never.
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(false, "series", true, true, false, false));
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(true, "vod", true, true, false, false));
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(true, "live", true, true, false, false));
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(true, "series", false, true, false, false));
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(true, "series", true, false, false, false));
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(true, "series", true, true, true, false));
+    org.junit.Assert.assertFalse(
+        EpisodeNavigation.shouldAutoAdvance(true, "series", true, true, false, true));
+  }
+
+  @Test
   public void speedLabelsAreCompact() {
     assertEquals("1x", EpisodeNavigation.speedLabel(1f));
     assertEquals("2x", EpisodeNavigation.speedLabel(2f));
