@@ -154,4 +154,11 @@ const rowRule = css.match(/\.home-recents-row \{([^}]*)\}/)[1];
 assert.ok(rowRule.includes("padding: 0.5rem 0.55rem 0.8rem"), "recents row padding clears focus outline");
 assert.ok(rowRule.includes("scroll-padding-inline: 0.55rem"), "recents scroll padding keeps border visible");
 assert.ok(css.includes("calc((100% - 4.8rem) / 7)"), "seven small posters across");
+// 1.20.2 spacing: refresh label pinned inside its card (old top:100%
+// pushed it into the gap), clear gaps, equal rows, tidy portrait header.
+assert.ok(css.includes(".home-section .refresh-state { top: auto;"), "refresh label inside card, not between cards");
+assert.ok(css.includes(".home-menu { gap: 1.4rem;"), "TV home gap");
+assert.ok(css.includes(".home-grid { gap: 1.4rem; grid-auto-rows: 1fr; }"), "equal grid rows with gap");
+assert.ok(css.includes(".home-menu { gap: 1rem; margin-top: 0.7rem; }"), "portrait home gap");
+assert.ok(css.includes(".home-page .master-search > span:last-child { display: none; }"), "search icon kept, label hidden on narrow screens");
 console.log("Home navigation checks passed: 7 neon tiles, live->pills->first recent, favorites/recent pills, empty recents, EN+AR");
