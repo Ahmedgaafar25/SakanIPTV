@@ -406,6 +406,10 @@
     "الملف ليس قائمة M3U صالحة": "The file is not a valid M3U playlist",
     "تعذر تحميل قائمة M3U من هذا الرابط. راجع الرابط وصلاحية الاشتراك.":
       "Could not load the M3U playlist from this URL. Check the URL and subscription.",
+    "أدخل رابط قائمة M3U أو M3U8 من مزودك، أو اختر ملف M3U من الجهاز. الأفلام والحلقات الواضحة في القائمة تظهر في قسم الأفلام.": "Enter the M3U or M3U8 playlist URL from your provider, or choose an M3U file from this device. Clear movies and episodes in the playlist appear under Movies.",
+    " اختيار ملف M3U من الجهاز": " Choose an M3U file from this device",
+    "تم اختيار ملف محفوظ على الجهاز": "A saved file on this device is selected",
+    "أو اختر ملف .m3u / .m3u8 بدل الرابط": "Or choose a .m3u / .m3u8 file instead of a URL",
     "القائمة فارغة أو ليست قائمة M3U صالحة":
       "The playlist is empty or not a valid M3U playlist",
     "أدخل رابط قائمة M3U صحيح بدون بيانات دخول مدمجة":

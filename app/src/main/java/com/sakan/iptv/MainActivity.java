@@ -105,6 +105,7 @@ public class MainActivity extends Activity {
   private static final int REQUEST_IMPORT_BACKUP = 4102;
   private static final int REQUEST_SYNC_SCAN = 4103;
   private static final int REQUEST_SYNC_CAMERA = 4104;
+  private static final int REQUEST_PICK_M3U = 4105;
   private SyncEngine syncEngine;
   private AlertDialog syncDialog;
   private TextView syncStatusText;
@@ -168,6 +169,9 @@ public class MainActivity extends Activity {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    Provider.playlistDir = new java.io.File(getFilesDir(), "playlists");
+    //noinspection ResultOfMethodCallIgnored
+    Provider.playlistDir.mkdirs();
     applyNativeLocale();
     applyDeviceMode();
     try (java.io.InputStream in = getAssets().open("i18n.json");
@@ -1102,11 +1106,40 @@ public class MainActivity extends Activity {
           if (!mode.equals("MAC") && !mode.equals("XTREAM") && !mode.equals("M3U"))
             throw new Exception(l("نوع حساب غير صحيح"));
           p.put("mode", mode);
-          p.put(
-              "url",
-              mode.equals("M3U")
-                  ? Provider.normalizePlaylistUrl(data.optString("url"))
-                  : Provider.normalize(data.optString("url")));
+          String pickedFile = mode.equals("M3U") ? data.optString("playlistFile").trim() : "";
+          if (!pickedFile.isEmpty()) {
+            // Move the picked copy to this account's own file so it stays
+            // with the subscription (app-private storage).
+            java.io.File dir = Provider.playlistDir;
+            java.io.File source =
+                dir == null ? null : new java.io.File(dir, new java.io.File(pickedFile).getName());
+            String targetName = p.optString("key") + ".m3u";
+            java.io.File target = dir == null ? null : new java.io.File(dir, targetName);
+            if (source == null || !source.isFile() || target == null)
+              throw new Exception(
+                  tr(
+                      "The chosen M3U file could not be read. Choose it again.",
+                      "تعذر قراءة ملف M3U المختار. اختره مرة أخرى."));
+            if (!source.getCanonicalPath().equals(target.getCanonicalPath())) {
+              try (InputStream in = new java.io.FileInputStream(source);
+                  OutputStream out = new java.io.FileOutputStream(target)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+              }
+              //noinspection ResultOfMethodCallIgnored
+              source.delete();
+            }
+            p.put("playlistFile", targetName);
+            p.put("url", "");
+          } else {
+            p.put("playlistFile", "");
+            p.put(
+                "url",
+                mode.equals("M3U")
+                    ? Provider.normalizePlaylistUrl(data.optString("url"))
+                    : Provider.normalize(data.optString("url")));
+          }
           for (String field : new String[] {"user", "pass", "mac", "serial", "device", "epg"})
             p.put(
                 field, field.equals("pass") ? data.optString(field) : data.optString(field).trim());
@@ -1118,6 +1151,35 @@ public class MainActivity extends Activity {
           connect(p, true);
           break;
         }
+      case "pickM3uFile":
+        {
+          Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+          intent.addCategory(Intent.CATEGORY_OPENABLE);
+          intent.setType("*/*");
+          intent.putExtra(
+              Intent.EXTRA_MIME_TYPES,
+              new String[] {
+                "audio/x-mpegurl",
+                "application/x-mpegurl",
+                "audio/mpegurl",
+                "application/vnd.apple.mpegurl",
+                "text/plain",
+                "application/octet-stream",
+                "*/*"
+              });
+          try {
+            startActivityForResult(intent, REQUEST_PICK_M3U);
+          } catch (ActivityNotFoundException e) {
+            emit(
+                "m3uFileError",
+                json(
+                    "message",
+                    tr(
+                        "No file app on this device to choose an M3U file.",
+                        "لا يوجد تطبيق ملفات على هذا الجهاز لاختيار ملف M3U.")));
+          }
+          break;
+        }
       case "delete":
         {
           String id = data.optString("key");
@@ -1127,6 +1189,9 @@ public class MainActivity extends Activity {
               break;
             }
           persist();
+          if (Provider.playlistDir != null)
+            //noinspection ResultOfMethodCallIgnored
+            new java.io.File(Provider.playlistDir, id + ".m3u").delete();
           if (account != null && account.optString("key").equals(id)) {
             api = null;
             account = null;
@@ -6394,6 +6459,78 @@ public class MainActivity extends Activity {
             tr(
                 "That was not a Sakan IPTV sync QR code.",
                 "هذا ليس رمز QR للمزامنة من Sakan IPTV."));
+      return;
+    }
+    if (requestCode == REQUEST_PICK_M3U) {
+      if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+      android.net.Uri uri = data.getData();
+      workers.submit(
+          () -> {
+            try {
+              String displayName = "";
+              try (android.database.Cursor cursor =
+                  getContentResolver()
+                      .query(
+                          uri,
+                          new String[] {android.provider.OpenableColumns.DISPLAY_NAME},
+                          null,
+                          null,
+                          null)) {
+                if (cursor != null && cursor.moveToFirst()) displayName = cursor.getString(0);
+              } catch (Exception ignored) {
+              }
+              if (displayName == null) displayName = "";
+              byte[] bytes;
+              try (InputStream in = getContentResolver().openInputStream(uri);
+                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                if (in == null) throw new Exception("read");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                  out.write(buffer, 0, count);
+                  if (out.size() > 64 * 1024 * 1024) throw new Exception("too-large");
+                }
+                bytes = out.toByteArray();
+              }
+              if (bytes.length == 0) throw new Exception("empty");
+              M3uPlaylist parsed =
+                  M3uPlaylist.parse(
+                      new java.io.BufferedReader(
+                          new java.io.StringReader(new String(bytes, "UTF-8"))));
+              if (parsed.entries.isEmpty()) throw new Exception("not-m3u");
+              java.io.File dir = Provider.playlistDir;
+              if (dir == null) throw new Exception("read");
+              //noinspection ResultOfMethodCallIgnored
+              dir.mkdirs();
+              String pendingName = "pending-" + UUID.randomUUID() + ".m3u";
+              try (OutputStream out =
+                  new java.io.FileOutputStream(new java.io.File(dir, pendingName))) {
+                out.write(bytes);
+              }
+              JSONObject picked = new JSONObject();
+              picked.put("file", pendingName);
+              picked.put("displayName", displayName);
+              picked.put("count", parsed.entries.size());
+              emit("m3uFilePicked", picked);
+            } catch (Exception e) {
+              String code = e.getMessage() == null ? "" : e.getMessage();
+              String message =
+                  code.equals("empty")
+                      ? tr("The chosen file is empty.", "الملف المختار فاضي.")
+                      : code.equals("not-m3u")
+                          ? tr(
+                              "This file has no channels. It is not a valid M3U playlist.",
+                              "الملف ده ما فيهوش قنوات، ومش قائمة M3U صالحة.")
+                          : code.equals("too-large")
+                              ? tr(
+                                  "The M3U file is larger than the supported limit.",
+                                  "ملف M3U أكبر من الحد المدعوم.")
+                              : tr(
+                                  "Could not read the chosen M3U file. Try again.",
+                                  "تعذر قراءة ملف M3U المختار. جرّب مرة أخرى.");
+              emit("m3uFileError", json("message", message));
+            }
+          });
       return;
     }
     boolean export = requestCode == REQUEST_EXPORT_BACKUP;

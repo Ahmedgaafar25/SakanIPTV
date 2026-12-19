@@ -69,6 +69,25 @@ b.event('edit', {
 assert.equal(b.d.querySelector('#f_url').value, 'http://example.test/list.m3u8');
 assert.equal(b.d.querySelector('#f_epg').value, 'http://example.test/guide.xml');
 
+// Local M3U file: picker button fires native action, picked file fills the
+// account name and saves without a URL; errors show in the form.
+b.event('connected', { key: 'k0', name: 'List', mode: 'M3U' });
+b.event('edit', { mode: 'M3U', key: '', name: '', url: '', epg: '' });
+assert(b.d.querySelector('#pickM3uFile'), 'choose-file button present');
+b.click('#pickM3uFile');
+assert.equal(b.calls.at(-1)[0], 'pickM3uFile');
+b.event('m3uFileError', { message: 'الملف المختار فاضي.' });
+assert(b.d.querySelector('#formMessage').textContent.includes('فاضي'));
+b.event('m3uFilePicked', { file: 'pending-x.m3u', displayName: 'My Channels.m3u', count: 42 });
+assert(b.d.querySelector('#m3uFileSelected').textContent.includes('My Channels.m3u'));
+assert.equal(b.d.querySelector('#f_name').value, 'My Channels');
+b.d.querySelector('#f_url').value = '';
+b.d.querySelector('#accountForm').dispatchEvent(new b.w.Event('submit', { cancelable: true }));
+const fileSave = b.calls.filter((c) => c[0] === 'save').at(-1);
+assert.equal(fileSave[1].mode, 'M3U');
+assert.equal(fileSave[1].playlistFile, 'pending-x.m3u');
+assert.equal(fileSave[1].url, '');
+
 // Settings: dark theme + font size apply immediately and are sent to native.
 b.event('connected', { key: 'k1', name: 'Saved', mode: 'M3U' });
 b.click('#settingsButton');

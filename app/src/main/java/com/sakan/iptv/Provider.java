@@ -129,6 +129,9 @@ public final class Provider {
   public final boolean m3uMode;
   public final String mode;
   public final String base;
+  public final String playlistFile;
+  /** App-private dir holding copied local M3U files; set by MainActivity. */
+  public static volatile java.io.File playlistDir;
   private M3uPlaylist playlist;
   private XmltvGuide guide;
   private boolean guideLoaded = false;
@@ -150,7 +153,11 @@ public final class Provider {
     mode = p.optString("mode", "XTREAM");
     macMode = mode.equals("MAC");
     m3uMode = mode.equals("M3U");
-    base = m3uMode ? normalizePlaylistUrl(p.getString("url")) : normalize(p.getString("url"));
+    playlistFile = m3uMode ? p.optString("playlistFile", "").trim() : "";
+    base =
+        m3uMode
+            ? (playlistFile.isEmpty() ? normalizePlaylistUrl(p.getString("url")) : "")
+            : normalize(p.getString("url"));
   }
 
   static final class LoginFailure extends IOException {
@@ -420,10 +427,43 @@ public final class Provider {
 
   synchronized M3uPlaylist loadPlaylist() throws Exception {
     if (playlist != null) return playlist;
+    if (!playlistFile.isEmpty()) {
+      // Local file copied into app-private storage when it was picked, so
+      // the subscription survives the original file being moved/deleted.
+      java.io.File dir = playlistDir;
+      java.io.File file =
+          dir == null ? null : new java.io.File(dir, new java.io.File(playlistFile).getName());
+      if (file == null || !file.isFile())
+        throw new Exception("ملف قائمة M3U غير موجود على الجهاز. اختر الملف مرة أخرى من تعديل الحساب.");
+      try (BufferedReader reader =
+          new BufferedReader(
+              new InputStreamReader(
+                  bounded(new java.io.FileInputStream(file), 64L * 1024 * 1024),
+                  StandardCharsets.UTF_8))) {
+        playlist = M3uPlaylist.parse(reader);
+      }
+      return playlist;
+    }
     try (BufferedReader reader = textReader(base, 64L * 1024 * 1024)) {
       playlist = M3uPlaylist.parse(reader);
     }
     return playlist;
+  }
+
+  private static InputStream bounded(InputStream in, long maxBytes) {
+    return new java.io.FilterInputStream(in) {
+      long total = 0;
+
+      @Override
+      public int read(byte[] b, int off, int len) throws IOException {
+        int n = super.read(b, off, len);
+        if (n > 0) {
+          total += n;
+          if (total > maxBytes) throw new IOException("الملف أكبر من الحد المدعوم");
+        }
+        return n;
+      }
+    };
   }
 
   synchronized XmltvGuide loadGuide() throws Exception {
@@ -448,7 +488,9 @@ public final class Provider {
       } catch (Exception e) {
         throw new LoginFailure(
             "url",
-            "تعذر تحميل قائمة M3U من هذا الرابط. راجع الرابط وصلاحية الاشتراك. "
+            (playlistFile.isEmpty()
+                    ? "تعذر تحميل قائمة M3U من هذا الرابط. راجع الرابط وصلاحية الاشتراك. "
+                    : "تعذر قراءة ملف قائمة M3U من الجهاز. ")
                 + (e.getMessage() == null ? "" : e.getMessage()));
       }
       if (playlist.entries.isEmpty())

@@ -38,6 +38,7 @@ const icons = {
   popcorn:
     '<path d="M5 10h14l-1.6 11H6.6Z"/><path d="M8.5 10 10 21M15.5 10 14 21M12 10v11"/><path d="M6 10a3 3 0 0 1 1-5.8A3.5 3.5 0 0 1 12 3a3.5 3.5 0 0 1 5 1.2A3 3 0 0 1 18 10"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
 };
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -2531,7 +2532,7 @@ function showForm(mode, p = {}) {
       (mac
         ? "استخدم رابط البوابة وعنوان MAC المسجّل لدى مزودك."
         : m3u
-          ? "أدخل رابط قائمة M3U أو M3U8 من مزودك. الأفلام والحلقات الواضحة في القائمة تظهر في قسم الأفلام."
+          ? "أدخل رابط قائمة M3U أو M3U8 من مزودك، أو اختر ملف M3U من الجهاز. الأفلام والحلقات الواضحة في القائمة تظهر في قسم الأفلام."
           : "أدخل بيانات الاشتراك التي حصلت عليها من مزود الخدمة.") +
       '</p><form id="accountForm">' +
       input("name", "اسم الحساب", "اشتراكي", p.name || "", "text", true) +
@@ -2550,7 +2551,15 @@ function showForm(mode, p = {}) {
           input("device", "Device ID · اختياري", "حسب مزودك", p.device || "") +
           "</div>"
         : m3u
-          ? input(
+          ? '<div class="field"><button type="button" class="secondary m3u-file-button" id="pickM3uFile">' +
+            icon("folder") +
+            " اختيار ملف M3U من الجهاز</button>" +
+            '<small class="m3u-file-selected" id="m3uFileSelected" role="status">' +
+            (p.playlistFile
+              ? "تم اختيار ملف محفوظ على الجهاز"
+              : "أو اختر ملف .m3u / .m3u8 بدل الرابط") +
+            "</small></div>" +
+            input(
               "epg",
               "رابط دليل البرامج XMLTV · اختياري",
               "http://server/epg.xml",
@@ -2578,6 +2587,9 @@ function showForm(mode, p = {}) {
         }),
     );
   $("#cancelForm").onclick = showAccounts;
+  state.pickedM3uFile = m3u && p.playlistFile ? p.playlistFile : "";
+  if (m3u && $("#pickM3uFile"))
+    $("#pickM3uFile").onclick = () => call("pickM3uFile", {});
   $("#accountForm").onsubmit = (e) => {
     e.preventDefault();
     if (state.connecting) return;
@@ -2585,8 +2597,9 @@ function showForm(mode, p = {}) {
     $("#accountForm")
       .querySelectorAll("input")
       .forEach((i) => (values[i.name] = i.value));
+    if (m3u && state.pickedM3uFile) values.playlistFile = state.pickedM3uFile;
     if (
-      !values.url.trim() ||
+      (!values.url.trim() && !(m3u && state.pickedM3uFile)) ||
       (mac
         ? !values.mac.trim()
         : m3u
@@ -2597,6 +2610,7 @@ function showForm(mode, p = {}) {
       return;
     }
     try {
+      if (m3u && state.pickedM3uFile && !values.url.trim()) throw "file-only";
       const raw = values.url.trim(),
         url = new URL(
           /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : "http://" + raw,
@@ -2609,6 +2623,7 @@ function showForm(mode, p = {}) {
       )
         throw new Error();
     } catch (e) {
+      if (e !== "file-only") {
       $("#formMessage").textContent = I18n.translate(
         "رابط السيرفر غير صحيح. راجع الهوست والمنفذ.",
       );
@@ -2616,6 +2631,7 @@ function showForm(mode, p = {}) {
       $("#f_url").classList.add("invalid");
       $("#f_url").focus();
       return;
+      }
     }
     if (m3u && values.epg && values.epg.trim()) {
       try {
@@ -3263,6 +3279,27 @@ window.NativeEvents = function (raw) {
         render();
       } else toast(d.message);
     }
+  } else if (type === "m3uFilePicked") {
+    state.pickedM3uFile = d.file || "";
+    const label = $("#m3uFileSelected");
+    if (label)
+      label.textContent =
+        (state.language === "ar" ? "الملف المختار: " : "Chosen file: ") +
+        (d.displayName || "playlist.m3u") +
+        (d.count
+          ? " · " + d.count + (state.language === "ar" ? " قناة/عنصر" : " entries")
+          : "");
+    const nameInput = $("#f_name");
+    if (nameInput && !nameInput.value.trim() && d.displayName)
+      nameInput.value = d.displayName.replace(/\.m3u8?$/i, "");
+    const msg = $("#formMessage");
+    if (msg) msg.textContent = "";
+    const save = $("#saveAccount");
+    if (save) save.focus();
+  } else if (type === "m3uFileError") {
+    const msg = $("#formMessage");
+    if (msg) msg.textContent = d.message || "";
+    else toast(d.message || "");
   } else if (type === "edit") showForm(d.mode, d);
   else if (type === "loading") loading(d.message);
   else if (type === "playbackClosed") {

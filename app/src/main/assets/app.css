@@ -3502,3 +3502,16 @@ body.home-page {
   .home-section .refresh-state { bottom: 0.5rem; font-size: 0.62rem; }
   .home-recents { margin-top: 1.3rem; }
 }
+/* 1.20.2: choose a local M3U file in the Add M3U form. */
+.m3u-file-button {
+  display: flex; align-items: center; justify-content: center; gap: 0.55rem;
+  width: 100%; min-height: 3rem; font-weight: 700;
+}
+.m3u-file-button svg { width: 1.35rem; height: 1.35rem; }
+.m3u-file-button:focus, .m3u-file-button:focus-visible {
+  outline: 3px solid var(--focus); outline-offset: 2px;
+}
+.m3u-file-selected {
+  display: block; margin-top: 0.45rem; font-size: 0.82rem;
+  color: #8fb6dd; overflow-wrap: anywhere;
+}
