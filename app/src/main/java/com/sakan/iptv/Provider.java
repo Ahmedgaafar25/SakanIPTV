@@ -2145,6 +2145,11 @@ public final class Provider {
       linkCache.invalidate(kind + ":" + item.id + ":" + Math.max(0, item.episodeNumber));
   }
 
+  /** Drops every cached create_link URL (e.g. after a long background). */
+  public void clearLinks() {
+    linkCache.clear();
+  }
+
   public static String extractUrl(String cmd) throws Exception {
     java.util.regex.Matcher m =
         java.util.regex.Pattern.compile(

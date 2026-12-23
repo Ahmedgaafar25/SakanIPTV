@@ -134,6 +134,12 @@ public class PlayerFeaturesTest {
     assertFalse(ReconnectPolicy.transientHttp(403));
     assertFalse(ReconnectPolicy.transientHttp(511));
     assertFalse(ReconnectPolicy.transientHttp(488));
+    // Stale codec/link after backgrounding: retry fresh before dialog.
+    assertTrue(ReconnectPolicy.staleSession(4003)); // DECODING_FAILED
+    assertTrue(ReconnectPolicy.staleSession(3003)); // PARSING_CONTAINER_MALFORMED
+    assertFalse(ReconnectPolicy.staleSession(4005)); // DECODING_FORMAT_UNSUPPORTED
+    assertFalse(ReconnectPolicy.staleSession(3004)); // PARSING_CONTAINER_UNSUPPORTED
+    assertFalse(ReconnectPolicy.staleSession(2001));
   }
 
   @Test

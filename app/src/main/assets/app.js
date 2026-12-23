@@ -1636,6 +1636,7 @@ function focusIdentity(node) {
     "data-live-filter",
     "data-section-filter",
     "data-section",
+    "data-dashboard-action",
     "data-refresh-kind",
     "data-bulk-action",
     "data-page",
@@ -1649,6 +1650,11 @@ function focusIdentity(node) {
       };
   return null;
 }
+let lastFocusIdentity = null;
+document.addEventListener("focusin", (e) => {
+  const identity = focusIdentity(e.target);
+  if (identity) lastFocusIdentity = identity;
+});
 function focusTarget(identity) {
   if (!identity) return null;
   if (identity.id) return document.getElementById(identity.id);
@@ -1814,6 +1820,9 @@ function render() {
     active = document.activeElement,
     inside = $("#content").contains(active),
     identity = focusIdentity(active),
+    focusIndex = inside
+      ? [...$("#content").querySelectorAll("button,input,select")].indexOf(active)
+      : -1,
     selection =
       active && active.tagName === "INPUT"
         ? { start: active.selectionStart, end: active.selectionEnd }
@@ -1855,6 +1864,11 @@ function render() {
         try {
           target.setSelectionRange(selection.start, selection.end);
         } catch (e) {}
+    } else if (focusIndex >= 0) {
+      const items = [...$("#content").querySelectorAll("button,input,select")];
+      const near = items[Math.min(focusIndex, items.length - 1)];
+      if (near) near.focus({ preventScroll: true });
+      else restorePlaybackFocus();
     } else restorePlaybackFocus();
   }
   if (
@@ -3559,7 +3573,7 @@ document.addEventListener("keydown", (e) => {
     el.scrollIntoView({
       block: vertical ? "center" : "nearest",
       inline: "nearest",
-      behavior: "smooth",
+      behavior: "auto",
     });
   };
   // Multi-select mode: explicit remote path list -> action bar -> list.
@@ -3627,7 +3641,11 @@ document.addEventListener("keydown", (e) => {
   if (!candidates.length) return;
   e.preventDefault();
   if (!candidates.includes(active)) {
-    candidates[0].focus();
+    const remembered = focusTarget(lastFocusIdentity);
+    (remembered && candidates.includes(remembered)
+      ? remembered
+      : candidates[0]
+    ).focus({ preventScroll: true });
     return;
   }
   // Inside a modal, Up/Down follow DOM order: every control (selects and

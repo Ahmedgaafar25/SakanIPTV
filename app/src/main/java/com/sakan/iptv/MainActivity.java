@@ -65,6 +65,9 @@ public class MainActivity extends Activity {
   private Programme archivedProgramme;
   private long initialSeek = 0;
   private int reconnectAttempt = 0;
+  private int decodeRecoveryAttempt = 0;
+  private boolean lastStaleSession = false;
+  private long backgroundedAtMs = 0;
   private Runnable reconnectTask, stallTask, stableTask;
   private final Set<String> artwork =
       Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
@@ -2850,6 +2853,7 @@ public class MainActivity extends Activity {
     if (userAction) {
       playIntent = true;
       reconnectAttempt = 0;
+      decodeRecoveryAttempt = 0;
       archivePlaying = false;
       archivedProgramme = null;
     }
@@ -2900,6 +2904,7 @@ public class MainActivity extends Activity {
     if (userAction) {
       playIntent = true;
       reconnectAttempt = 0;
+      decodeRecoveryAttempt = 0;
     }
     archivePlaying = true;
     archivedProgramme = programme;
@@ -3295,8 +3300,22 @@ public class MainActivity extends Activity {
    */
   private boolean movePlayerFocus(int code) {
     View focused = getCurrentFocus();
-    if (focused == null) return false;
     List<List<View>> rows = playerControlRows();
+    boolean known = false;
+    for (List<View> row : rows) if (row.contains(focused)) known = true;
+    if (!known) {
+      // Focus was lost (controls rebuilt, returning from background):
+      // land deterministically on play/pause instead of letting Android's
+      // geometric focus search jump somewhere unpredictable.
+      View play = exoView("exo_play_pause");
+      if (play == null && rows.size() > 1 && !rows.get(1).isEmpty()) play = rows.get(1).get(0);
+      if (play != null) {
+        play.requestFocus();
+        scheduleControlsHide();
+        return true;
+      }
+      return false;
+    }
     for (int r = 0; r < rows.size(); r++) {
       List<View> row = rows.get(r);
       if (!row.contains(focused)) continue;
@@ -4756,7 +4775,10 @@ public class MainActivity extends Activity {
             if (stableTask != null) main.removeCallbacks(stableTask);
             stableTask =
                 () -> {
-                  if (attemptGeneration == playGeneration && inPlayer) reconnectAttempt = 0;
+                  if (attemptGeneration == playGeneration && inPlayer) {
+                    reconnectAttempt = 0;
+                    decodeRecoveryAttempt = 0;
+                  }
                 };
             main.postDelayed(stableTask, 30000);
           } else if (state == Player.STATE_BUFFERING
@@ -4815,6 +4837,7 @@ public class MainActivity extends Activity {
               error.errorCode >= 2000
                   && error.errorCode < 3000
                   && ReconnectPolicy.transientHttp(errorHttp(error));
+          lastStaleSession = ReconnectPolicy.staleSession(error.errorCode);
           failed(diagnose(error));
         }
       };
@@ -4980,6 +5003,7 @@ public class MainActivity extends Activity {
       return;
     }
     if (scheduleReconnect(reason)) return;
+    if (recoverStaleSession()) return;
     stopEngine();
     if (pipActive()) {
       playerState.setText(reason);
@@ -5023,6 +5047,52 @@ public class MainActivity extends Activity {
               stopPlayer();
             })
         .show();
+  }
+
+  /**
+   * A decoding failure after the app was closed/backgrounded is usually a
+   * stale codec/surface in the reused engine or a dead portal link, not an
+   * unplayable stream. Rebuild the engine (fresh decoders), drop the cached
+   * link, renew the MAC session when needed and re-resolve a fresh URL —
+   * up to twice — before the diagnostics dialog is shown.
+   */
+  private boolean recoverStaleSession() {
+    if (!lastStaleSession || !playIntent || !inPlayer || destroyed) return false;
+    if (decodeRecoveryAttempt >= 2) return false;
+    decodeRecoveryAttempt++;
+    lastStaleSession = false;
+    remember();
+    long resume =
+        playingKind.equals("live") && !archivePlaying
+            ? 0
+            : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
+    if (api != null) api.invalidateLink(playing, playingKind);
+    releaseEngine();
+    failures.clear();
+    playerState.setText(
+        tr("Reconnecting with a fresh session…", "إعادة الاتصال بجلسة جديدة…"));
+    Provider.Item item = playing;
+    String kind = playingKind;
+    if (archivePlaying && archivedProgramme != null) {
+      beginCatchup(item, archivedProgramme, false);
+    } else if (api != null && api.macMode) {
+      Provider client = api;
+      int g = playGeneration;
+      workers.submit(
+          () -> {
+            try {
+              client.login();
+            } catch (Exception ignored) {
+              // Fresh create_link may still work; playback errors surface normally.
+            }
+            main.post(
+                () -> {
+                  if (g == playGeneration && inPlayer && !destroyed)
+                    beginPlayback(item, kind, resume, false);
+                });
+          });
+    } else beginPlayback(item, kind, resume, false);
+    return true;
   }
 
   private String diagnose(PlaybackException e) {
@@ -7378,6 +7448,27 @@ public class MainActivity extends Activity {
     super.onStart();
     foreground = true;
     if (updates != null) updates.opened();
+    long awayMs = backgroundedAtMs == 0 ? 0 : System.currentTimeMillis() - backgroundedAtMs;
+    backgroundedAtMs = 0;
+    if (awayMs > 20000 && !destroyed) {
+      // After sitting closed/backgrounded, cached portal links and the
+      // reused decoder/surface go stale and the same stream then fails
+      // with ERROR_CODE_DECODING_FAILED. Start clean instead.
+      if (api != null) api.clearLinks();
+      if (inPlayer && playing != null && !pipActive()) {
+        long resume =
+            playingKind.equals("live") && !archivePlaying
+                ? 0
+                : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
+        decodeRecoveryAttempt = 0;
+        releaseEngine();
+        if (archivePlaying && archivedProgramme != null)
+          beginCatchup(playing, archivedProgramme, false);
+        else beginPlayback(playing, playingKind, resume, false);
+      } else if (player != null) {
+        releaseEngine();
+      }
+    }
   }
 
   @Override
@@ -7389,6 +7480,7 @@ public class MainActivity extends Activity {
   @Override
   protected void onStop() {
     remember();
+    backgroundedAtMs = System.currentTimeMillis();
     foreground = false;
     if (inPlayer) hidePlayerControls();
     super.onStop();
