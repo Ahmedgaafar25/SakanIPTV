@@ -312,10 +312,8 @@ function requestCategoryCounts(kind) {
 function requestLibrary(kind, cat = "*", refresh = false) {
   if (!state.connected) return;
   if (refresh) {
-    for (const key of Object.keys(state.libraries))
-      if (key.startsWith(kind + ":")) delete state.libraries[key];
-    for (const key of Object.keys(state.libraryComplete))
-      if (key.startsWith(kind + ":")) delete state.libraryComplete[key];
+    // Keep the last good library on screen while refreshing: if the server
+    // times out, stale content beats an empty error screen.
     for (const key of Object.keys(state.pending))
       if (key.startsWith(kind + ":")) {
         delete state.requests[state.pending[key]];
@@ -326,7 +324,7 @@ function requestLibrary(kind, cat = "*", refresh = false) {
   if (state.pending[k] && !refresh) {
     // A request that never completed (dropped event / hung provider) must not
     // block the section forever: re-issue it once it is clearly stale.
-    if (Date.now() - (state.pendingAt[k] || 0) < 30000) return;
+    if (Date.now() - (state.pendingAt[k] || 0) < 240000) return;
     delete state.requests[state.pending[k]];
     delete state.pending[k];
   }

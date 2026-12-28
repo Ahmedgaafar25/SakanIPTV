@@ -267,15 +267,30 @@ public final class Provider {
     return h;
   }
 
+  /** Catalogue payloads can be huge/slow to generate server-side: a 20s read
+   * timeout killed large Xtream categories ("AR | DISNEY+ KIDS DUBB") before
+   * the first byte arrived. Catalogue requests get a longer budget; login,
+   * details and create_link keep the snappier defaults. */
+  static final int CATALOG_CONNECT_TIMEOUT_MS = 15000;
+  static final int CATALOG_READ_TIMEOUT_MS = 60000;
+
   Object request(String url) throws Exception {
+    return request(url, 12000, 20000);
+  }
+
+  Object requestCatalog(String url) throws Exception {
+    return request(url, CATALOG_CONNECT_TIMEOUT_MS, CATALOG_READ_TIMEOUT_MS);
+  }
+
+  Object request(String url, int connectTimeoutMs, int readTimeoutMs) throws Exception {
     URL current = new URL(url);
     Map<String, String> h = headers();
     for (int redirects = 0; redirects < 6; redirects++) {
       HttpURLConnection c = (HttpURLConnection) current.openConnection();
       c.setUseCaches(false);
       c.setRequestProperty("Cache-Control", "no-cache");
-      c.setConnectTimeout(12000);
-      c.setReadTimeout(20000);
+      c.setConnectTimeout(connectTimeoutMs);
+      c.setReadTimeout(readTimeoutMs);
       c.setInstanceFollowRedirects(false);
       c.setRequestProperty("Accept", "application/json");
       for (Map.Entry<String, String> e : h.entrySet())
@@ -321,6 +336,15 @@ public final class Provider {
     return portalAt(endpoint, type, action, extra);
   }
 
+  Object portalCatalog(String type, String action, String extra) throws Exception {
+    stage.set(action);
+    Object o =
+        requestCatalog(
+            endpoint + "?type=" + type + "&action=" + action + "&JsHttpRequest=1-xml" + extra);
+    if (!(o instanceof JSONObject)) throw new Exception("رد البوابة غير صالح");
+    return unwrapPortal((JSONObject) o);
+  }
+
   Object portalAt(String base, String type, String action, String extra) throws Exception {
     stage.set(action);
     Object o =
@@ -361,8 +385,8 @@ public final class Provider {
       HttpURLConnection c = (HttpURLConnection) current.openConnection();
       c.setUseCaches(false);
       c.setRequestProperty("Cache-Control", "no-cache");
-      c.setConnectTimeout(12000);
-      c.setReadTimeout(30000);
+      c.setConnectTimeout(CATALOG_CONNECT_TIMEOUT_MS);
+      c.setReadTimeout(CATALOG_READ_TIMEOUT_MS);
       c.setInstanceFollowRedirects(false);
       c.setRequestProperty("Accept", "text/plain,application/xml,text/xml,*/*");
       c.setRequestProperty("Accept-Encoding", "gzip");
@@ -897,27 +921,28 @@ public final class Provider {
       // series inside VOD, so fall back to the VOD categories when the series
       // module is missing or empty.
       try {
-        addMacCategories(result, portal("series", "get_categories", ""));
+        addMacCategories(result, portalCatalog("series", "get_categories", ""));
       } catch (Exception ignored) {
       }
       if (result.size() == 1) {
         try {
-          addMacCategories(result, portal("vod", "get_categories", ""));
+          addMacCategories(result, portalCatalog("vod", "get_categories", ""));
         } catch (Exception e) {
           throw new Exception(
               "تعذر تحميل تصنيفات المسلسلات من بوابة MAC (series get_categories): "
-                  + e.getMessage());
+                  + e.getMessage(),
+              e);
         }
       }
       return result;
     }
     Object o =
         macMode
-            ? portal(
+            ? portalCatalog(
                 kind.equals("live") ? "itv" : "vod",
                 kind.equals("live") ? "get_genres" : "get_categories",
                 "")
-            : request(xc("get_" + kind + "_categories", ""));
+            : requestCatalog(xc("get_" + kind + "_categories", ""));
     if (o instanceof JSONArray) {
       JSONArray arr = (JSONArray) o;
       for (int i = 0; i < arr.length(); i++) {
@@ -1134,7 +1159,7 @@ public final class Provider {
     }
     if (!macMode) {
       String action = kind.equals("series") ? "get_series" : "get_" + kind + "_streams";
-      Object o = request(xc(action, category.equals("*") ? "" : "&category_id=" + enc(category)));
+      Object o = requestCatalog(xc(action, category.equals("*") ? "" : "&category_id=" + enc(category)));
       if (!(o instanceof JSONArray)) throw new Exception("لا توجد قائمة صالحة من السيرفر");
       JSONArray arr = (JSONArray) o;
       for (int i = 0; i < arr.length(); i++) {
@@ -1169,7 +1194,7 @@ public final class Provider {
       return list;
     }
     if (kind.equals("live")) {
-      Object o = portal("itv", "get_all_channels", "");
+      Object o = portalCatalog("itv", "get_all_channels", "");
       JSONArray arr = o instanceof JSONObject ? ((JSONObject) o).optJSONArray("data") : null;
       if (arr == null && o instanceof JSONArray) arr = (JSONArray) o;
       if (arr == null) throw new Exception("البوابة لم ترجع قنوات");
@@ -1457,11 +1482,11 @@ public final class Provider {
   private MacPage macPage(String type, String extra, int page) throws Exception {
     Object o;
     try {
-      o = portal(type, "get_ordered_list", extra + "&p=" + page);
+      o = portalCatalog(type, "get_ordered_list", extra + "&p=" + page);
     } catch (HttpFailure e) {
       if (e.status == 401 || e.status == 403) {
         rehandshakeOnce();
-        o = portal(type, "get_ordered_list", extra + "&p=" + page);
+        o = portalCatalog(type, "get_ordered_list", extra + "&p=" + page);
       } else throw e;
     }
     JSONArray arr = portalRows(o);
@@ -1605,7 +1630,8 @@ public final class Provider {
     }
     throw new Exception(
         "تعذر تحميل المسلسلات من بوابة MAC (series get_ordered_list): "
-            + (failure == null ? "البوابة لم ترجع قائمة مسلسلات" : failure.getMessage()));
+            + (failure == null ? "البوابة لم ترجع قائمة مسلسلات" : failure.getMessage()),
+        failure);
   }
 
   public List<Item> episodes(Item series) throws Exception {

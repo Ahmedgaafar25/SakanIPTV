@@ -72,6 +72,11 @@ public class MainActivity extends Activity {
   private final Set<String> artwork =
       Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
   private final Map<String, Integer> catalogEpoch = new ConcurrentHashMap<>();
+  /** kind:category loads currently running; sidebar counts wait for these
+   * instead of downloading the whole library in parallel with the category
+   * the user just opened (that contention helped time categories out). */
+  private final Set<String> catalogInFlight =
+      Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
   private boolean subscriptionRefreshing = false;
   private ProgressBar streamLoading;
   private LinearLayout playerChrome;
@@ -685,6 +690,184 @@ public class MainActivity extends Activity {
     return new CatalogCache(new File(getFilesDir(), "catalog-cache"));
   }
 
+  /** A previously loaded catalogue copy usable instantly while fresh data loads. */
+  private static final class StaleCatalog {
+    LinkedHashMap<String, String> categories;
+    List<Provider.Item> items;
+    boolean complete;
+    boolean fromDisk;
+    boolean fresh;
+    boolean derived;
+  }
+
+  private static final class FreshCatalog {
+    LinkedHashMap<String, String> categories;
+    List<Provider.Item> items;
+    boolean complete;
+    boolean streamed;
+  }
+
+  private static List<Provider.Item> filterCategory(List<Provider.Item> all, String category) {
+    List<Provider.Item> out = new ArrayList<>();
+    for (Provider.Item item : all)
+      if (category.equals(item.category) || item.categories.contains(category)) out.add(item);
+    return out;
+  }
+
+  /**
+   * Best already-known copy of kind:category — memory, then disk (even past
+   * its TTL: stale content beats an error screen), then derived by filtering
+   * a cached all-items library. Disk is skipped for M3U, whose item URLs can
+   * carry playlist credentials; the parsed playlist itself is memory-cached.
+   */
+  private StaleCatalog staleCatalog(
+      Provider client, String accountKey, String kind, String category) {
+    boolean allowDisk = !client.m3uMode;
+    List<Provider.Item> memory = cache.get(kind + ":" + category);
+    if (memory != null && !memory.isEmpty()) {
+      StaleCatalog stale = new StaleCatalog();
+      stale.items = memory;
+      stale.categories = categoryCache.get(kind);
+      stale.complete = Boolean.TRUE.equals(cacheComplete.get(kind + ":" + category));
+      stale.fresh = true;
+      return stale;
+    }
+    if (allowDisk) {
+      CatalogCache.Entry disk = catalogCache().read(accountKey, kind, category);
+      if (disk != null && !disk.items.isEmpty()) {
+        StaleCatalog stale = new StaleCatalog();
+        stale.items = disk.items;
+        stale.categories =
+            disk.categories.isEmpty() ? categoryCache.get(kind) : disk.categories;
+        stale.complete = disk.complete;
+        stale.fromDisk = true;
+        stale.fresh = disk.fresh(System.currentTimeMillis());
+        return stale;
+      }
+    }
+    if (!category.equals("*")) {
+      List<Provider.Item> all = cache.get(kind + ":*");
+      boolean fromDisk = false;
+      boolean fresh = true;
+      boolean complete = Boolean.TRUE.equals(cacheComplete.get(kind + ":*"));
+      LinkedHashMap<String, String> cats = categoryCache.get(kind);
+      if ((all == null || all.isEmpty()) && allowDisk) {
+        CatalogCache.Entry disk = catalogCache().read(accountKey, kind, "*");
+        if (disk != null && !disk.items.isEmpty()) {
+          all = disk.items;
+          fromDisk = true;
+          fresh = disk.fresh(System.currentTimeMillis());
+          complete = disk.complete;
+          if (cats == null && !disk.categories.isEmpty()) cats = disk.categories;
+        }
+      }
+      if (all != null && !all.isEmpty()) {
+        List<Provider.Item> derived = filterCategory(all, category);
+        if (!derived.isEmpty()) {
+          StaleCatalog stale = new StaleCatalog();
+          stale.items = derived;
+          stale.categories = cats;
+          stale.complete = complete;
+          stale.fromDisk = fromDisk;
+          stale.fresh = fresh;
+          stale.derived = true;
+          return stale;
+        }
+      }
+    }
+    return null;
+  }
+
+  private void rememberCatalog(
+      Provider client,
+      String accountKey,
+      String kind,
+      String category,
+      LinkedHashMap<String, String> categories,
+      List<Provider.Item> list,
+      boolean complete) {
+    cache.put(kind + ":" + category, list);
+    cacheComplete.put(kind + ":" + category, complete);
+    if (categories != null && !categories.isEmpty()) categoryCache.put(kind, categories);
+    if (!client.m3uMode && list != null && !list.isEmpty())
+      catalogCache().write(accountKey, kind, category, categories, list, complete);
+  }
+
+  /**
+   * Fetches categories + items with one automatic retry on transient
+   * failures. MAC libraries stream page batches to the UI as they land; if
+   * the portal dies mid-stream the partial list is returned (complete=false)
+   * instead of an error, and a retry only happens before the first batch so
+   * the UI never sees duplicates.
+   */
+  private FreshCatalog fetchCatalog(
+      Provider client,
+      String kind,
+      String category,
+      boolean refresh,
+      String request,
+      int generation,
+      int epoch,
+      LinkedHashMap<String, String> staleCategories)
+      throws Exception {
+    LinkedHashMap<String, String> categories = categoryCache.get(kind);
+    if (categories == null || refresh) {
+      try {
+        categories = CatalogRetry.run(() -> client.categories(kind));
+        categoryCache.put(kind, categories);
+      } catch (Exception e) {
+        if (categories == null) categories = staleCategories;
+        if (categories == null) throw e;
+        // Known categories are enough to try the items; a categories hiccup
+        // must not block a category that may load fine.
+      }
+    }
+    boolean macLibrary = client.macMode && (kind.equals("vod") || kind.equals("series"));
+    FreshCatalog fresh = new FreshCatalog();
+    fresh.categories = categories;
+    if (request != null)
+      emit("catalogStart", catalogStartJson(request, kind, -1, categories));
+    if (macLibrary && request != null) {
+      List<Provider.Item> collected = new ArrayList<>();
+      Exception failure = null;
+      for (int attempt = 1; attempt <= CatalogRetry.MAX_ATTEMPTS; attempt++) {
+        try {
+          fresh.items =
+              client.items(
+                  kind,
+                  category,
+                  batch -> {
+                    collected.addAll(batch);
+                    try {
+                      if (epoch == catalogEpoch(kind))
+                        sendCatalogBatch("catalog", request, kind, batch, generation);
+                    } catch (Exception ignored) {
+                    }
+                  });
+          fresh.complete = client.itemsComplete();
+          fresh.streamed = true;
+          return fresh;
+        } catch (Exception e) {
+          failure = e;
+          if (!collected.isEmpty()) {
+            // Partial results already on screen beat an error screen.
+            fresh.items = collected;
+            fresh.complete = false;
+            fresh.streamed = true;
+            return fresh;
+          }
+          if (attempt == CatalogRetry.MAX_ATTEMPTS || !CatalogRetry.retryable(e)) throw e;
+          Thread.sleep(CatalogRetry.RETRY_DELAY_MS);
+          emit("catalogStart", catalogStartJson(request, kind, -1, categories));
+        }
+      }
+      throw failure;
+    }
+    fresh.items = CatalogRetry.run(() -> client.items(kind, category));
+    fresh.complete = client.itemsComplete();
+    return fresh;
+  }
+
   private void connect(JSONObject p, boolean save) {
     channelRecall.clear();
     loadingLiveChannels = false;
@@ -1231,152 +1414,123 @@ public class MainActivity extends Activity {
           }
           int generation = accountGeneration;
           String refreshAccountKey = accountKey();
-          if (data.optBoolean("refresh")) {
-            catalogEpoch.put(kind, catalogEpoch(kind) + 1);
-            categoryCache.remove(kind);
-            for (String cached : new ArrayList<>(cache.keySet()))
-              if (cached.startsWith(kind + ":")) cache.remove(cached);
-            for (String cached : new ArrayList<>(cacheComplete.keySet()))
-              if (cached.startsWith(kind + ":")) cacheComplete.remove(cached);
-          }
-          int epoch = catalogEpoch(kind);
           boolean refresh = data.optBoolean("refresh");
+          if (refresh) catalogEpoch.put(kind, catalogEpoch(kind) + 1);
+          int epoch = catalogEpoch(kind);
+          // Never clear the cached copy before a refresh: if the server
+          // times out, the stale library is shown instead of an error.
           workers.submit(
               () -> {
+                String flightKey = kind + ":" + category;
+                catalogInFlight.add(flightKey);
                 try {
-                  boolean macLibrary =
-                      client.macMode && (kind.equals("vod") || kind.equals("series"));
-                  // Instant reopen from the on-disk copy, refreshed silently
-                  // in the background; explicit Refresh always streams live.
-                  if (macLibrary && !refresh && cache.get(kind + ":" + category) == null) {
-                    CatalogCache.Entry disk =
-                        catalogCache().read(refreshAccountKey, kind, category);
-                    if (disk != null && disk.fresh(System.currentTimeMillis())) {
-                      if (epoch != catalogEpoch(kind)) return;
-                      cache.put(kind + ":" + category, disk.items);
-                      cacheComplete.put(kind + ":" + category, disk.complete);
-                      sendItems(
-                          "catalog",
-                          request,
-                          kind,
-                          disk.items,
-                          disk.categories,
-                          generation,
-                          disk.complete,
-                          category,
-                          false);
-                      // Never let a silent catalogue refresh compete with
-                      // playback bandwidth; the disk copy is still fresh.
-                      if (inPlayer && player != null && player.isPlaying()) return;
-                      workers.submit(
-                          () -> {
-                            try {
-                              LinkedHashMap<String, String> cats = client.categories(kind);
-                              List<Provider.Item> fresh = client.items(kind, category);
-                              boolean freshComplete = client.itemsComplete();
-                              if (generation == accountGeneration
-                                  && epoch == catalogEpoch(kind)) {
-                                cache.put(kind + ":" + category, fresh);
-                                cacheComplete.put(kind + ":" + category, freshComplete);
-                                categoryCache.put(kind, cats);
-                                catalogCache()
-                                    .write(
-                                        refreshAccountKey,
-                                        kind,
-                                        category,
-                                        cats,
-                                        fresh,
-                                        freshComplete);
-                                // Push the fresh copy: without this the UI kept
-                                // the stale disk snapshot (and its counts)
-                                // for the whole session.
-                                sendItems(
-                                    "catalog",
-                                    "update:" + kind + ":" + category + ":" + System.nanoTime(),
-                                    kind,
-                                    fresh,
-                                    cats,
-                                    generation,
-                                    freshComplete,
-                                    category,
-                                    true);
-                              }
-                            } catch (Exception ignored) {
-                            }
-                          });
-                      return;
-                    }
-                  }
-                  LinkedHashMap<String, String> categories =
-                      refresh ? null : categoryCache.get(kind);
-                  if (categories == null) {
-                    categories = client.categories(kind);
-                    categoryCache.put(kind, categories);
-                  }
-                  List<Provider.Item> list = cache.get(kind + ":" + category);
-                  if (list == null && macLibrary) {
-                    // Stream pages to the UI as they land: first results in
-                    // about one portal round-trip instead of after the whole
-                    // library (hundreds of 14-row pages) has downloaded.
-                    emit("catalogStart", catalogStartJson(request, kind, -1, categories));
-                    list =
-                        client.items(
-                            kind,
-                            category,
-                            batch -> {
-                              try {
-                                if (epoch == catalogEpoch(kind))
-                                  sendCatalogBatch("catalog", request, kind, batch, generation);
-                              } catch (Exception ignored) {
-                              }
-                            });
-                    if (epoch != catalogEpoch(kind)) return;
-                    boolean complete = client.itemsComplete();
-                    if (generation == accountGeneration) {
-                      cache.put(kind + ":" + category, list);
-                      cacheComplete.put(kind + ":" + category, complete);
-                      catalogCache()
-                          .write(refreshAccountKey, kind, category, categories, list, complete);
-                    }
-                    emit(
-                        "catalogEnd",
-                        json("request", request).put("kind", kind).put("complete", complete));
-                    main.post(
-                        () -> {
-                          if (generation != accountGeneration) return;
-                          favoriteItemsChanged(kind);
-                          if (kind.equals("series")) historyChanged();
-                        });
-                  } else {
-                    boolean complete =
-                        Boolean.TRUE.equals(cacheComplete.get(kind + ":" + category));
-                    if (list == null) {
-                      list = client.items(kind, category);
-                      complete = client.itemsComplete();
-                      if (generation == accountGeneration && epoch == catalogEpoch(kind)) {
-                        cache.put(kind + ":" + category, list);
-                        cacheComplete.put(kind + ":" + category, complete);
-                      }
-                    }
-                    if (epoch != catalogEpoch(kind)) return;
+                  StaleCatalog stale = staleCatalog(client, refreshAccountKey, kind, category);
+                  if (!refresh && stale != null) {
+                    cache.put(kind + ":" + category, stale.items);
+                    cacheComplete.put(kind + ":" + category, stale.complete);
                     sendItems(
                         "catalog",
                         request,
                         kind,
-                        list,
-                        categories,
+                        stale.items,
+                        stale.categories,
                         generation,
-                        complete,
+                        stale.complete,
                         category,
                         false);
+                    boolean needsBackground =
+                        stale.derived || (stale.fromDisk && !stale.fresh);
+                    // Never let a silent catalogue refresh compete with
+                    // playback bandwidth; the stale copy is already shown.
+                    if (!needsBackground || (inPlayer && player != null && player.isPlaying()))
+                      return;
+                    try {
+                      FreshCatalog fresh =
+                          fetchCatalog(
+                              client, kind, category, false, null, generation, epoch,
+                              stale.categories);
+                      if (generation == accountGeneration && epoch == catalogEpoch(kind)) {
+                        rememberCatalog(
+                            client, refreshAccountKey, kind, category, fresh.categories,
+                            fresh.items, fresh.complete);
+                        sendItems(
+                            "catalog",
+                            "update:" + kind + ":" + category + ":" + System.nanoTime(),
+                            kind,
+                            fresh.items,
+                            fresh.categories,
+                            generation,
+                            fresh.complete,
+                            category,
+                            true);
+                      }
+                    } catch (Exception ignored) {
+                      // Stale copy stays on screen; no error for a silent refresh.
+                    }
+                    return;
                   }
-                  if (refresh) {
-                    if (generation == accountGeneration && epoch == catalogEpoch(kind))
+                  try {
+                    FreshCatalog fresh =
+                        fetchCatalog(
+                            client, kind, category, refresh, request, generation, epoch,
+                            stale == null ? null : stale.categories);
+                    if (epoch != catalogEpoch(kind)) return;
+                    if (generation == accountGeneration)
+                      rememberCatalog(
+                          client, refreshAccountKey, kind, category, fresh.categories,
+                          fresh.items, fresh.complete);
+                    if (fresh.streamed) {
+                      emit(
+                          "catalogEnd",
+                          json("request", request)
+                              .put("kind", kind)
+                              .put("complete", fresh.complete));
+                      main.post(
+                          () -> {
+                            if (generation != accountGeneration) return;
+                            favoriteItemsChanged(kind);
+                            if (kind.equals("series")) historyChanged();
+                          });
+                    } else {
+                      sendItems(
+                          "catalog",
+                          request,
+                          kind,
+                          fresh.items,
+                          fresh.categories,
+                          generation,
+                          fresh.complete,
+                          category,
+                          false);
+                    }
+                    if (refresh
+                        && generation == accountGeneration
+                        && epoch == catalogEpoch(kind)) {
                       recordRefresh(refreshAccountKey, kind);
-                    main.post(this::refreshSubscription);
+                      main.post(this::refreshSubscription);
+                    }
+                  } catch (Exception e) {
+                    if (stale != null && generation == accountGeneration
+                        && epoch == catalogEpoch(kind)) {
+                      // Retries exhausted: show the last good copy and say
+                      // the refresh failed, instead of an empty error screen.
+                      sendItems(
+                          "catalog",
+                          request,
+                          kind,
+                          stale.items,
+                          stale.categories,
+                          generation,
+                          stale.complete,
+                          category,
+                          false);
+                      error(safe(e), request);
+                    } else throw e;
                   }
                 } catch (Exception e) {
                   if (generation == accountGeneration) error(safe(e), request);
+                } finally {
+                  catalogInFlight.remove(flightKey);
                 }
               });
           break;
@@ -2411,13 +2565,79 @@ public class MainActivity extends Activity {
           20000);
       return;
     }
+    // Counts must not download the whole library in parallel with the
+    // category load the user is waiting on — that contention helped large
+    // categories time out. Tally a cached all-items copy when one exists;
+    // otherwise wait for the in-flight catalogue load to finish first.
+    List<Provider.Item> allCached = cache.get(kind + ":*");
+    if ((allCached == null || allCached.isEmpty()) && !client.m3uMode) {
+      CatalogCache.Entry disk = catalogCache().read(key, kind, "*");
+      if (disk != null && !disk.items.isEmpty()) allCached = disk.items;
+    }
+    if (allCached != null && !allCached.isEmpty()) {
+      Map<String, Long> tally = new HashMap<>();
+      for (Provider.Item item : allCached) {
+        Set<String> seen = new HashSet<>();
+        List<String> itemIds = new ArrayList<>();
+        itemIds.add(item.category);
+        itemIds.addAll(item.categories);
+        for (String raw : itemIds) {
+          String id = raw == null ? "" : raw.trim();
+          if (!id.isEmpty() && !id.equals("*") && seen.add(id))
+            tally.merge(id, 1L, Long::sum);
+        }
+      }
+      JSONObject counts = new JSONObject();
+      try {
+        for (String id : wanted) counts.put(id, tally.getOrDefault(id, 0L));
+      } catch (Exception ignored) {
+      }
+      if (counts.length() > 0) emitCategoryCounts(kind, counts, generation);
+      return;
+    }
+    for (String flight : catalogInFlight)
+      if (flight.startsWith(kind + ":")) {
+        main.postDelayed(
+            () -> {
+              if (generation == accountGeneration && !destroyed)
+                resolveCategoryCounts(client, kind, ids, generation);
+            },
+            10000);
+        return;
+      }
     JSONObject base = stored;
     workers.submit(
         () -> {
           try {
             Map<String, Long> resolved = new ConcurrentHashMap<>();
             JSONObject batch = new JSONObject();
-            client.categoryCounts(
+            if (!client.macMode || kind.equals("live")) {
+              // One all-items pass counts everything; keep it as the cached
+              // library so opening a category can derive from it instantly.
+              List<Provider.Item> all = CatalogRetry.run(() -> client.items(kind, "*"));
+              boolean complete = client.itemsComplete();
+              if (generation == accountGeneration)
+                rememberCatalog(client, key, kind, "*", categoryCache.get(kind), all, complete);
+              Map<String, Long> tally = new HashMap<>();
+              for (Provider.Item item : all) {
+                Set<String> seen = new HashSet<>();
+                List<String> itemIds = new ArrayList<>();
+                itemIds.add(item.category);
+                itemIds.addAll(item.categories);
+                for (String raw : itemIds) {
+                  String id = raw == null ? "" : raw.trim();
+                  if (!id.isEmpty() && !id.equals("*") && seen.add(id))
+                    tally.merge(id, 1L, Long::sum);
+                }
+              }
+              for (String id : wanted) {
+                long count = tally.getOrDefault(id, 0L);
+                resolved.put(id, count);
+                synchronized (batch) {
+                  batch.put(id, count);
+                }
+              }
+            } else client.categoryCounts(
                 kind,
                 wanted,
                 (id, count) -> {
