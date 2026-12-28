@@ -25,6 +25,28 @@ public class AudioBoostTest {
   }
 
   @Test
+  public void softwareGainFactorMatchesPercent() {
+    assertEquals(1f, AudioBoost.gainFactor(100), 0.0001f);
+    assertEquals(1.5f, AudioBoost.gainFactor(150), 0.0001f);
+    assertEquals(2f, AudioBoost.gainFactor(200), 0.0001f);
+    assertEquals(2f, AudioBoost.gainFactor(500), 0.0001f);
+  }
+
+  @Test
+  public void softwareGainIsLinearBelowKneeAndSoftClipsAbove() {
+    // Quiet/mid samples scale by the full chosen percent.
+    assertEquals(0.5f, AudioBoost.applyGain(0.25f, 2f), 0.0001f);
+    assertEquals(-0.75f, AudioBoost.applyGain(-0.5f, 1.5f), 0.0001f);
+    assertEquals(0.3f, AudioBoost.applyGain(0.3f, 1f), 0.0001f);
+    // Already-loud samples compress toward full scale instead of clipping.
+    float loud = AudioBoost.applyGain(0.9f, 2f);
+    assertTrue(loud > 0.95f && loud < 1f);
+    float full = AudioBoost.applyGain(1f, 2f);
+    assertTrue(full > loud && full <= 1f);
+    assertEquals(-full, AudioBoost.applyGain(-1f, 2f), 0.0001f);
+  }
+
+  @Test
   public void nearestChoiceSnapsToMenuValues() {
     assertEquals(100, AudioBoost.nearestChoice(100));
     assertEquals(125, AudioBoost.nearestChoice(130));

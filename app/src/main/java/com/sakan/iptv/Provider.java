@@ -140,6 +140,8 @@ public final class Provider {
   private volatile String lastProfileId = "";
   private volatile Object lastHandshake;
   private volatile String endpoint = "", token = "";
+  /** When the current MAC token was issued; drives stale-session refresh. */
+  private volatile long tokenIssuedAt = 0;
   private final LinkCache linkCache = new LinkCache();
   private final ThreadLocal<String> stage = new ThreadLocal<>();
   private java.util.TimeZone serverZone = java.util.TimeZone.getDefault();
@@ -269,10 +271,44 @@ public final class Provider {
 
   /** Catalogue payloads can be huge/slow to generate server-side: a 20s read
    * timeout killed large Xtream categories ("AR | DISNEY+ KIDS DUBB") before
-   * the first byte arrived. Catalogue requests get a longer budget; login,
-   * details and create_link keep the snappier defaults. */
+   * the first byte arrived. Catalogue requests get a longer budget. */
   static final int CATALOG_CONNECT_TIMEOUT_MS = 15000;
   static final int CATALOG_READ_TIMEOUT_MS = 60000;
+
+  /** MAC portal session calls (handshake, get_profile, create_link) used the
+   * 12s connect / 20s read defaults, and a slow portal answering create_link
+   * after that surfaced as "failed to connect … after 12000ms" at playback
+   * start. Session calls get a longer budget plus automatic retries below. */
+  static final int SESSION_CONNECT_TIMEOUT_MS = 20000;
+  static final int SESSION_READ_TIMEOUT_MS = 30000;
+
+  /** create_link attempts: the initial try plus two automatic retries. */
+  static final int CREATE_LINK_MAX_ATTEMPTS = 3;
+  static final long CREATE_LINK_RETRY_DELAY_MS = 1000;
+  /** A MAC token older than this is refreshed before a create_link retry. */
+  static final long SESSION_STALE_MS = 10 * 60 * 1000L;
+
+  static boolean sessionStale(long issuedAt, long now) {
+    return issuedAt <= 0 || now - issuedAt >= SESSION_STALE_MS;
+  }
+
+  static boolean authFailure(Throwable error) {
+    for (Throwable e = error; e != null; e = e.getCause()) {
+      if (e instanceof HttpFailure) {
+        int status = ((HttpFailure) e).status;
+        if (status == 401 || status == 403) return true;
+      }
+      if (e.getCause() == e) break;
+    }
+    return false;
+  }
+
+  /** User-facing create_link failure: never raw socket text (host/port). */
+  static String createLinkFailureMessage(Exception failure) {
+    if (failure != null && (CatalogRetry.retryable(failure) || authFailure(failure)))
+      return "السيرفر لا يرد حاليًا. تعذر تجهيز البث، جرّب مرة أخرى بعد قليل.";
+    return "البوابة لم ترجع رابط تشغيل صالحًا لهذا العنصر. جرّب إعادة المحاولة أو عنصرًا آخر.";
+  }
 
   Object request(String url) throws Exception {
     return request(url, 12000, 20000);
@@ -348,7 +384,10 @@ public final class Provider {
   Object portalAt(String base, String type, String action, String extra) throws Exception {
     stage.set(action);
     Object o =
-        request(base + "?type=" + type + "&action=" + action + "&JsHttpRequest=1-xml" + extra);
+        request(
+            base + "?type=" + type + "&action=" + action + "&JsHttpRequest=1-xml" + extra,
+            SESSION_CONNECT_TIMEOUT_MS,
+            SESSION_READ_TIMEOUT_MS);
     if (!(o instanceof JSONObject)) throw new Exception("رد البوابة غير صالح");
     return unwrapPortal((JSONObject) o);
   }
@@ -568,11 +607,13 @@ public final class Provider {
     for (String p : paths) {
       endpoint = p;
       token = "";
+      tokenIssuedAt = 0;
       try {
         Object o = portal("stb", "handshake", "&token=");
         lastHandshake = o;
         token = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
         if (token.isEmpty()) throw new Exception("البوابة لم ترجع رمز دخول");
+        tokenIssuedAt = System.currentTimeMillis();
         // Some portals already carry the expiry on the handshake reply.
         SubscriptionExpiry handshakeExpiry = SubscriptionExpiry.parseAny(o, false, serverZone);
         if (!handshakeExpiry.status.equals("unknown")) expiry = handshakeExpiry;
@@ -811,7 +852,10 @@ public final class Provider {
         Object o = portal("stb", "handshake", "&token=");
         lastHandshake = o;
         String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
-        if (!fresh.isEmpty()) token = fresh;
+        if (!fresh.isEmpty()) {
+          token = fresh;
+          tokenIssuedAt = System.currentTimeMillis();
+        }
         SubscriptionExpiry handshakeExpiry = SubscriptionExpiry.parseAny(o, false, serverZone);
         if (!handshakeExpiry.status.equals("unknown")) expiry = handshakeExpiry;
       } catch (Exception ignored) {
@@ -1473,7 +1517,10 @@ public final class Provider {
         Object o = portal("stb", "handshake", "&token=");
         lastHandshake = o;
         String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
-        if (!fresh.isEmpty()) token = fresh;
+        if (!fresh.isEmpty()) {
+          token = fresh;
+          tokenIssuedAt = System.currentTimeMillis();
+        }
       } catch (Exception ignored) {
       }
     }
@@ -2081,14 +2128,9 @@ public final class Provider {
     if (m3uMode) throw new Exception("Archive is not available for M3U playlists");
     if (!programme.archive) throw new Exception("Archive is not available for this programme");
     if (macMode) {
-      Object o =
-          portal(
-              "tv_archive",
-              "create_link",
-              "&cmd="
-                  + enc("ffmpeg http://localhost/media/" + programme.id + ".mpg")
-                  + "&download=0");
-      return extractUrl(o instanceof JSONObject ? ((JSONObject) o).optString("cmd") : "");
+      return createLinkUrl(
+          new String[] {"tv_archive"},
+          "&cmd=" + enc("ffmpeg http://localhost/media/" + programme.id + ".mpg") + "&download=0");
     }
     java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.ROOT);
     f.setTimeZone(serverZone);
@@ -2141,28 +2183,77 @@ public final class Provider {
             + "&series="
             + Math.max(0, item.episodeNumber)
             + "&forced_storage=0&disable_ad=0&download=0";
-    Exception failure = null;
     // Episodes live under type=vod on classic portals and type=series on the
     // Ministra series module; try vod first, then series.
-    String[] types = kind.equals("live") ? new String[] {"itv"} : new String[] {"vod", "series"};
-    for (String type : types) {
-      if (type.equals("series") && !kind.equals("series")) break;
+    String[] types =
+        kind.equals("live")
+            ? new String[] {"itv"}
+            : kind.equals("series") ? new String[] {"vod", "series"} : new String[] {"vod"};
+    String url = createLinkUrl(types, extra);
+    linkCache.put(cacheKey, url, System.currentTimeMillis());
+    return url;
+  }
+
+  /** Fresh MAC handshake; true when a new token was stored. Never throws. */
+  private boolean refreshMacSession() {
+    synchronized (this) {
       try {
-        Object o = portal(type, "create_link", extra);
-        String cmd = o instanceof JSONObject ? ((JSONObject) o).optString("cmd") : "";
-        String url = extractUrl(cmd);
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-          linkCache.put(cacheKey, url, System.currentTimeMillis());
-          return url;
-        }
-        failure = new Exception("البوابة لم ترجع رابط تشغيل HTTP صالح");
-      } catch (Exception e) {
-        failure = e;
+        Object o = portal("stb", "handshake", "&token=");
+        lastHandshake = o;
+        String fresh = o instanceof JSONObject ? value((JSONObject) o, "token", "") : "";
+        if (fresh.isEmpty()) return false;
+        token = fresh;
+        tokenIssuedAt = System.currentTimeMillis();
+        SubscriptionExpiry handshakeExpiry = SubscriptionExpiry.parseAny(o, false, serverZone);
+        if (!handshakeExpiry.status.equals("unknown")) expiry = handshakeExpiry;
+        return true;
+      } catch (Exception ignored) {
+        return false;
       }
     }
-    throw new Exception(
-        "تعذر إنشاء رابط تشغيل من بوابة MAC (create_link): "
-            + (failure == null ? "" : failure.getMessage()));
+  }
+
+  /**
+   * MAC create_link with automatic retries: a slow/unreachable portal used to
+   * fail playback start outright after the old 12s connect timeout. Transient
+   * failures (timeout / dropped connection / gateway 5xx) and rejected tokens
+   * retry up to {@link #CREATE_LINK_MAX_ATTEMPTS} attempts with a short pause,
+   * refreshing the MAC session first when it is stale or was rejected. A
+   * type that merely returns no usable URL falls through to the next type in
+   * the same attempt (vod → series). The final failure is a plain user
+   * message with no raw socket detail, and nothing is cached on failure, so
+   * a later attempt starts clean.
+   */
+  private String createLinkUrl(String[] types, String extra) throws Exception {
+    Exception failure = null;
+    for (int attempt = 1; attempt <= CREATE_LINK_MAX_ATTEMPTS; attempt++) {
+      for (String type : types) {
+        try {
+          Object o = portal(type, "create_link", extra);
+          String cmd = o instanceof JSONObject ? ((JSONObject) o).optString("cmd") : "";
+          String url = extractUrl(cmd);
+          if (url.startsWith("http://") || url.startsWith("https://")) return url;
+          failure = new Exception("البوابة لم ترجع رابط تشغيل HTTP صالح");
+        } catch (Exception e) {
+          failure = e;
+          // A connection/auth failure hits every type on this portal the
+          // same way; stop trying types and go to the retry path instead.
+          if (CatalogRetry.retryable(e) || authFailure(e)) break;
+        }
+      }
+      boolean retryable =
+          failure != null && (CatalogRetry.retryable(failure) || authFailure(failure));
+      if (attempt == CREATE_LINK_MAX_ATTEMPTS || !retryable) break;
+      if (authFailure(failure) || sessionStale(tokenIssuedAt, System.currentTimeMillis()))
+        refreshMacSession();
+      try {
+        Thread.sleep(CREATE_LINK_RETRY_DELAY_MS * attempt);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw e;
+      }
+    }
+    throw new Exception(createLinkFailureMessage(failure), failure);
   }
 
   /** Drops a cached create_link result after it failed to play. */

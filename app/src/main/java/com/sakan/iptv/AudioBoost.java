@@ -27,4 +27,22 @@ final class AudioBoost {
     if (clamped <= 100) return 0;
     return (int) Math.round(2000.0 * Math.log10(clamped / 100.0));
   }
+
+  /** Linear amplitude factor for the software PCM gain (150% → 1.5). */
+  static float gainFactor(int percent) {
+    return clampPercent(percent) / 100f;
+  }
+
+  /**
+   * Scales one normalized sample (-1..1) by {@code gain} with a soft knee: linear up to 0.85,
+   * then smoothly compressing toward full scale, so already-loud audio gets louder without the
+   * harsh clipping a plain multiply-and-clamp would produce.
+   */
+  static float applyGain(float sample, float gain) {
+    float scaled = sample * gain;
+    float magnitude = Math.abs(scaled);
+    if (magnitude <= 0.85f) return scaled;
+    float compressed = 0.85f + 0.15f * (float) Math.tanh((magnitude - 0.85f) / 0.15f);
+    return scaled < 0 ? -compressed : compressed;
+  }
 }

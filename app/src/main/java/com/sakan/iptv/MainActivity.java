@@ -12,6 +12,9 @@ import android.webkit.*;
 import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.*;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
@@ -104,8 +107,8 @@ public class MainActivity extends Activity {
   private final List<String> failures = new ArrayList<>();
   private Runnable watchdog;
   private String returnOrientation = "";
-  private android.media.audiofx.LoudnessEnhancer audioBoostEffect;
-  private int audioBoostSessionId = 0;
+  /** Software PCM gain for audio boost; shared by every player this activity builds. */
+  private final GainAudioProcessor audioGain = new GainAudioProcessor();
   private Runnable sleepTask;
   private long sleepDeadlineMs = 0;
   private char[] pendingBackupPassphrase;
@@ -338,10 +341,17 @@ public class MainActivity extends Activity {
     if (ConnectionDiagnostics.ssl(e) || ConnectionDiagnostics.plaintextTls(e))
       return l(ConnectionDiagnostics.tls(e));
     String m = e.getMessage();
-    if (e instanceof SocketTimeoutException)
-      return l("انتهت مهلة الاتصال بالسيرفر. جرّب مرة أخرى.");
-    if (e instanceof UnknownHostException)
-      return l("تعذر العثور على السيرفر. راجع الرابط والإنترنت.");
+    // Wrapped socket failures carry raw host/port text in their message;
+    // surface a plain explanation instead, whatever layer wrapped them.
+    for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+      if (cause instanceof SocketTimeoutException)
+        return l("انتهت مهلة الاتصال بالسيرفر. جرّب مرة أخرى.");
+      if (cause instanceof UnknownHostException)
+        return l("تعذر العثور على السيرفر. راجع الرابط والإنترنت.");
+      if (cause instanceof ConnectException)
+        return l("السيرفر لا يرد حاليًا. جرّب مرة أخرى بعد قليل.");
+      if (cause.getCause() == cause) break;
+    }
     if (m == null) return l("تعذر إكمال الاتصال");
     if (e instanceof org.json.JSONException)
       return tr("The server did not return valid JSON data.", "السيرفر لم يرجع بيانات JSON صالحة.");
@@ -5095,9 +5105,25 @@ public class MainActivity extends Activity {
             .setTargetBufferBytes(buffering.targetBytes)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
+    DefaultRenderersFactory renderers =
+        new DefaultRenderersFactory(this) {
+          @Override
+          protected AudioSink buildAudioSink(
+              Context context,
+              boolean enableFloatOutput,
+              boolean enableAudioTrackPlaybackParams) {
+            // Float output skips custom processors in Media3, which would
+            // silently disable the software audio boost.
+            return new DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(false)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(new AudioProcessor[] {audioGain})
+                .build();
+          }
+        };
+    renderers.setEnableDecoderFallback(true);
     player =
-        new ExoPlayer.Builder(
-                this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+        new ExoPlayer.Builder(this, renderers)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(sources)
             .build();
@@ -5575,7 +5601,11 @@ public class MainActivity extends Activity {
     new AlertDialog.Builder(this)
         .setTitle(tr("Audio boost", "تضخيم الصوت"))
         .setMessage(
-            tr("Audio boost may distort loud audio", "قد يشوّه تضخيم الصوت الأصوات العالية"))
+            tr(
+                "Pick a boost level. It applies right away; already-loud audio may"
+                    + " distort a little at the higher levels.",
+                "اختر نسبة التضخيم وستُطبق فورًا. الأصوات العالية أصلًا قد تتشوه"
+                    + " قليلًا عند النسب العالية."))
         .setSingleChoiceItems(
             labels,
             selected,
@@ -5589,52 +5619,28 @@ public class MainActivity extends Activity {
   }
 
   /**
-   * Applies the persisted boost to the current player's audio session. LoudnessEnhancer support
-   * varies by device/TV box, so any failure is a graceful no-op (toast only when the user just
-   * picked a value), never a crash.
+   * Applies the persisted boost as software PCM gain (see GainAudioProcessor). This replaced the
+   * device LoudnessEnhancer, which failed or silently did nothing on some TV boxes, so the chosen
+   * percent now takes effect regardless of device audio effects. (Encoded passthrough audio
+   * that a device decodes outside the app still bypasses PCM gain, as with any in-player gain.)
    */
   private void applyAudioBoost(boolean notify) {
     int percent = currentAudioBoostPercent();
-    if (player == null || percent <= 100) {
-      releaseAudioBoost();
-      return;
-    }
-    try {
-      int sessionId = player.getAudioSessionId();
-      if (sessionId == 0) return;
-      if (audioBoostEffect == null || audioBoostSessionId != sessionId) {
-        releaseAudioBoost();
-        audioBoostEffect = new android.media.audiofx.LoudnessEnhancer(sessionId);
-        audioBoostSessionId = sessionId;
-      }
-      audioBoostEffect.setTargetGain(AudioBoost.targetGainMillibels(percent));
-      audioBoostEffect.setEnabled(true);
-    } catch (Exception | LinkageError e) {
-      releaseAudioBoost();
-      if (notify)
-        Toast.makeText(
-                this,
-                tr(
-                    "Audio boost is not available on this device",
-                    "تضخيم الصوت غير متاح على هذا الجهاز"),
-                1)
-            .show();
-    }
+    audioGain.setPercent(percent);
+    if (!notify) return;
+    Toast.makeText(
+            this,
+            percent <= 100
+                ? tr("Audio boost off (100%)", "تم إيقاف تضخيم الصوت (100%)")
+                : tr(
+                    "Audio boost applied: " + percent + "%",
+                    "تم تطبيق تضخيم الصوت: " + percent + "%"),
+            Toast.LENGTH_SHORT)
+        .show();
   }
 
   private void releaseAudioBoost() {
-    if (audioBoostEffect != null) {
-      try {
-        audioBoostEffect.setEnabled(false);
-      } catch (Exception ignored) {
-      }
-      try {
-        audioBoostEffect.release();
-      } catch (Exception ignored) {
-      }
-      audioBoostEffect = null;
-    }
-    audioBoostSessionId = 0;
+    audioGain.setPercent(100);
   }
 
   private void chooseSleepTimer() {

@@ -136,6 +136,9 @@
     الصيغة: "Format",
     "انتهت مهلة الاتصال بالسيرفر. جرّب مرة أخرى.":
       "The server connection timed out. Try again.",
+    "السيرفر لا يرد حاليًا. تعذر تجهيز البث، جرّب مرة أخرى بعد قليل.": "The server is not responding right now. Could not prepare the stream, try again in a little while.",
+    "السيرفر لا يرد حاليًا. جرّب مرة أخرى بعد قليل.": "The server is not responding right now. Try again in a little while.",
+    "البوابة لم ترجع رابط تشغيل صالحًا لهذا العنصر. جرّب إعادة المحاولة أو عنصرًا آخر.": "The portal did not return a valid stream link for this item. Try again or pick another item.",
     "انتهت مهلة بدء البث": "Stream startup timed out",
     "بث مباشر": "Live stream",
     "تجديد جلسة MAC…": "Renewing MAC session…",
