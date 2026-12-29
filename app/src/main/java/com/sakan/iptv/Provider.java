@@ -2262,6 +2262,51 @@ public final class Provider {
       linkCache.invalidate(kind + ":" + item.id + ":" + Math.max(0, item.episodeNumber));
   }
 
+  /**
+   * Renews whatever a playback URL depends on after the server refused it
+   * (HTTP 401/403), so the next streams()/catchup() call resolves a fresh
+   * link instead of replaying the rejected one. Best effort: a refresh
+   * failure is swallowed and the retry surfaces the real playback error.
+   * MAC: new handshake/login, cached create_link dropped. Xtream: login
+   * revalidated and any stale direct_source/details dropped so the URL is
+   * rebuilt from the account. M3U: playlist re-read (URL playlists may
+   * carry rotated tokens) and the item re-pointed at the fresh entry.
+   */
+  public void refreshPlaybackSession(Item item, String kind) {
+    invalidateLink(item, kind);
+    try {
+      if (m3uMode) {
+        synchronized (this) {
+          playlist = null;
+        }
+        M3uPlaylist fresh = loadPlaylist();
+        if (item != null) {
+          for (M3uPlaylist.Entry entry : fresh.entries) {
+            if (entry.kind.equals(kind)
+                && (entry.id.equals(item.id)
+                    || (entry.name.equals(item.name)
+                        && entry.group.equals(item.category)))) {
+              item.url = entry.url;
+              item.direct = entry.url;
+              item.ext = entry.ext;
+              break;
+            }
+          }
+        }
+        return;
+      }
+      if (!macMode && item != null && !kind.equals("live")) {
+        item.direct = "";
+        item.playbackResolved = false;
+        detailsCache.remove(kind + ":" + item.id);
+        if (!item.parentId.isEmpty()) detailsCache.remove("series:" + item.parentId);
+      }
+      login();
+    } catch (Exception ignored) {
+      // Fresh link resolution may still work; playback errors surface normally.
+    }
+  }
+
   /** Drops every cached create_link URL (e.g. after a long background). */
   public void clearLinks() {
     linkCache.clear();

@@ -19,6 +19,19 @@ final class ReconnectPolicy {
     return errorCode == 4003 || errorCode == 3003;
   }
 
+  /**
+   * A 401/403 from the stream URL usually means the playback link/session
+   * expired (portal token rotated), not that the subscription is dead.
+   * Worth a bounded fresh-session, fresh-link retry before any dialog;
+   * a persistent refusal still stops after the budget, so a genuinely
+   * expired subscription does not loop.
+   */
+  static final int MAX_AUTH_RECOVERY = 2;
+
+  static boolean authHttp(int status) {
+    return status == 401 || status == 403;
+  }
+
   static boolean transientHttp(int status) {
     return status == 0
         || status == 408

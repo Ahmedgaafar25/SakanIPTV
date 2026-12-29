@@ -70,6 +70,8 @@ public class MainActivity extends Activity {
   private int reconnectAttempt = 0;
   private int decodeRecoveryAttempt = 0;
   private boolean lastStaleSession = false;
+  private int authRecoveryAttempt = 0;
+  private boolean lastAuthFailure = false;
   private long backgroundedAtMs = 0;
   private Runnable reconnectTask, stallTask, stableTask;
   private final Set<String> artwork =
@@ -3084,6 +3086,7 @@ public class MainActivity extends Activity {
       playIntent = true;
       reconnectAttempt = 0;
       decodeRecoveryAttempt = 0;
+      authRecoveryAttempt = 0;
       archivePlaying = false;
       archivedProgramme = null;
     }
@@ -3135,6 +3138,7 @@ public class MainActivity extends Activity {
       playIntent = true;
       reconnectAttempt = 0;
       decodeRecoveryAttempt = 0;
+      authRecoveryAttempt = 0;
     }
     archivePlaying = true;
     archivedProgramme = programme;
@@ -5008,6 +5012,7 @@ public class MainActivity extends Activity {
                   if (attemptGeneration == playGeneration && inPlayer) {
                     reconnectAttempt = 0;
                     decodeRecoveryAttempt = 0;
+                    authRecoveryAttempt = 0;
                   }
                 };
             main.postDelayed(stableTask, 30000);
@@ -5023,6 +5028,7 @@ public class MainActivity extends Activity {
                       && player.getPlaybackState() == Player.STATE_BUFFERING
                       && player.getPlayWhenReady()) {
                     lastTransient = true;
+                    lastAuthFailure = false;
                     failed(tr("Stream stalled", "توقف وصول البث"));
                   }
                 };
@@ -5030,6 +5036,7 @@ public class MainActivity extends Activity {
           } else if (state == Player.STATE_ENDED) {
             if (playingKind.equals("live") && !archivePlaying) {
               lastTransient = true;
+              lastAuthFailure = false;
               failed(tr("Live stream ended unexpectedly", "البث المباشر توقف بشكل غير متوقع"));
             } else {
               remember();
@@ -5068,6 +5075,7 @@ public class MainActivity extends Activity {
                   && error.errorCode < 3000
                   && ReconnectPolicy.transientHttp(errorHttp(error));
           lastStaleSession = ReconnectPolicy.staleSession(error.errorCode);
+          lastAuthFailure = ReconnectPolicy.authHttp(errorHttp(error));
           failed(diagnose(error));
         }
       };
@@ -5159,12 +5167,16 @@ public class MainActivity extends Activity {
                   if (generation != playGeneration || index != attempt || !inPlayer || destroyed)
                     return;
                   if (streamLoading != null) streamLoading.setVisibility(View.GONE);
+                  int probeStatus =
+                      e instanceof StreamConnection.Status
+                          ? ((StreamConnection.Status) e).code
+                          : 0;
                   lastTransient =
                       !(e instanceof PlaybackProbe.NotVideo)
-                          && ReconnectPolicy.transientHttp(
-                              e instanceof StreamConnection.Status
-                                  ? ((StreamConnection.Status) e).code
-                                  : 0);
+                          && ReconnectPolicy.transientHttp(probeStatus);
+                  lastAuthFailure =
+                      !(e instanceof PlaybackProbe.NotVideo)
+                          && ReconnectPolicy.authHttp(probeStatus);
                   failed(
                       e instanceof PlaybackProbe.NotVideo
                           ? tr(
@@ -5223,6 +5235,7 @@ public class MainActivity extends Activity {
               && player.getPlaybackState() != Player.STATE_READY
               && player.getPlayWhenReady()) {
             lastTransient = true;
+            lastAuthFailure = false;
             failed(l("انتهت مهلة بدء البث · TIMEOUT"));
           }
         };
@@ -5250,6 +5263,7 @@ public class MainActivity extends Activity {
     }
     if (scheduleReconnect(reason)) return;
     if (recoverStaleSession()) return;
+    if (recoverAuthFailure()) return;
     stopEngine();
     if (pipActive()) {
       playerState.setText(reason);
@@ -5259,13 +5273,18 @@ public class MainActivity extends Activity {
     showingFailure = true;
     playerState.setText(l("تعذر بدء البث"));
     String message =
-        reason
-            + "\n\n"
-            + android.text.TextUtils.join("\n", failures)
-            + l(
-                "\n\n"
-                    + "لم نتمكن من تشغيل الصيغ المتاحة. جرّب قناة أخرى؛ لو تكرر نفس الكود ابعت صورة"
-                    + " الرسالة.");
+        lastAuthFailure
+            ? tr(
+                "The server refused playback. Check your subscription with your provider,"
+                    + " or try another channel.",
+                "السيرفر رفض التشغيل. راجع اشتراكك مع المزوّد، أو جرّب قناة أخرى.")
+            : reason
+                + "\n\n"
+                + android.text.TextUtils.join("\n", failures)
+                + l(
+                    "\n\n"
+                        + "لم نتمكن من تشغيل الصيغ المتاحة. جرّب قناة أخرى؛ لو تكرر نفس الكود ابعت"
+                        + " صورة الرسالة.");
     new AlertDialog.Builder(this)
         .setTitle(l("تشخيص التشغيل"))
         .setMessage(message)
@@ -5341,6 +5360,47 @@ public class MainActivity extends Activity {
     return true;
   }
 
+  /**
+   * HTTP 401/403 from the stream URL usually means the playback link or
+   * portal session expired, not that the subscription ended. Renew the
+   * session (MAC handshake + fresh create_link, Xtream re-login and URL
+   * rebuild, M3U playlist re-read), drop the rejected cached link and
+   * retry with a fresh URL — up to twice, keeping the resume position —
+   * before any dialog. A persistent refusal exhausts the budget and
+   * stops, so a genuinely dead subscription does not loop.
+   */
+  private boolean recoverAuthFailure() {
+    if (!lastAuthFailure || !playIntent || !inPlayer || destroyed) return false;
+    if (authRecoveryAttempt >= ReconnectPolicy.MAX_AUTH_RECOVERY) return false;
+    authRecoveryAttempt++;
+    long resume =
+        playingKind.equals("live") && !archivePlaying
+            ? 0
+            : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
+    if (api != null) api.invalidateLink(playing, playingKind);
+    stopEngine();
+    failures.clear();
+    playerState.setText(
+        tr("Renewing the session and retrying…", "تجديد الجلسة وإعادة المحاولة…"));
+    Provider client = api;
+    Provider.Item item = playing;
+    String kind = playingKind;
+    boolean catchup = archivePlaying && archivedProgramme != null;
+    Programme programme = archivedProgramme;
+    int g = playGeneration;
+    workers.submit(
+        () -> {
+          if (client != null) client.refreshPlaybackSession(item, kind);
+          main.post(
+              () -> {
+                if (g != playGeneration || !inPlayer || destroyed) return;
+                if (catchup) beginCatchup(item, programme, false);
+                else beginPlayback(item, kind, resume, false);
+              });
+        });
+    return true;
+  }
+
   private String diagnose(PlaybackException e) {
     int status = 0;
     for (Throwable t = e; t != null; t = t.getCause())
@@ -5357,6 +5417,11 @@ public class MainActivity extends Activity {
       if (t instanceof javax.net.ssl.SSLException)
         return l(ConnectionDiagnostics.tls(e)) + " · TLS · " + code;
     }
+    if (ReconnectPolicy.authHttp(status))
+      return tr(
+          "The server refused playback. Check your subscription with your provider,"
+              + " or try another channel.",
+          "السيرفر رفض التشغيل. راجع اشتراكك مع المزوّد، أو جرّب قناة أخرى.");
     if (status != 0) {
       String message = l(ConnectionDiagnostics.http(status));
       return message + " · HTTP " + status + " · " + code;
@@ -5374,36 +5439,28 @@ public class MainActivity extends Activity {
   }
 
   private void retry() {
-    if (archivePlaying && archivedProgramme != null) {
-      startCatchup(playing, archivedProgramme);
-      return;
-    }
     Provider.Item item = playing;
     String kind = playingKind;
-    if (api != null && api.macMode) {
-      Provider client = api;
-      int g = playGeneration;
-      playerState.setText(l("تجديد جلسة MAC…"));
-      workers.submit(
-          () -> {
-            try {
-              client.login();
-              main.post(
-                  () -> {
-                    if (g == playGeneration && inPlayer) startPlayback(item, kind);
-                  });
-            } catch (Exception e) {
-              main.post(
-                  () -> {
-                    if (g == playGeneration && inPlayer)
-                      new AlertDialog.Builder(this)
-                          .setMessage(safe(e))
-                          .setPositiveButton(l("رجوع"), (d, w) -> stopPlayer())
-                          .show();
-                  });
-            }
-          });
-    } else startPlayback(item, kind);
+    boolean catchup = archivePlaying && archivedProgramme != null;
+    Programme programme = archivedProgramme;
+    long resume =
+        kind.equals("live") && !catchup
+            ? 0
+            : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
+    authRecoveryAttempt = 0;
+    Provider client = api;
+    int g = playGeneration;
+    playerState.setText(tr("Renewing the session…", "تجديد الجلسة…"));
+    workers.submit(
+        () -> {
+          if (client != null) client.refreshPlaybackSession(item, kind);
+          main.post(
+              () -> {
+                if (g != playGeneration || !inPlayer || destroyed) return;
+                if (catchup) beginCatchup(item, programme, false);
+                else beginPlayback(item, kind, resume, false);
+              });
+        });
   }
 
   private void chooseFormat() {
@@ -7687,6 +7744,7 @@ public class MainActivity extends Activity {
                 ? 0
                 : Math.max(initialSeek, player == null ? 0 : player.getCurrentPosition());
         decodeRecoveryAttempt = 0;
+        authRecoveryAttempt = 0;
         releaseEngine();
         if (archivePlaying && archivedProgramme != null)
           beginCatchup(playing, archivedProgramme, false);

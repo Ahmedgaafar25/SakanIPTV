@@ -140,6 +140,12 @@ public class PlayerFeaturesTest {
     assertFalse(ReconnectPolicy.staleSession(4005)); // DECODING_FORMAT_UNSUPPORTED
     assertFalse(ReconnectPolicy.staleSession(3004)); // PARSING_CONTAINER_UNSUPPORTED
     assertFalse(ReconnectPolicy.staleSession(2001));
+    // Expired playback link/session: bounded fresh-session recovery.
+    assertTrue(ReconnectPolicy.authHttp(401));
+    assertTrue(ReconnectPolicy.authHttp(403));
+    assertFalse(ReconnectPolicy.authHttp(404));
+    assertFalse(ReconnectPolicy.authHttp(503));
+    assertEquals(2, ReconnectPolicy.MAX_AUTH_RECOVERY);
   }
 
   @Test
